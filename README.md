@@ -4,10 +4,10 @@
 
 ## 下载安装包
 
-下方保留 4.10.3 的下载地址。4.11.0 可通过下述命令在本机打包。
+- **macOS（Apple Silicon）**：[QueryShelf-4.11.0-macOS-arm64.dmg](https://github.com/iihao/QueryShelf/releases/download/v4.11.0/QueryShelf-4.11.0-macOS-arm64.dmg)
+- **Windows x64**：[QueryShelf-4.11.0-Windows-x64-Setup.exe](https://github.com/iihao/QueryShelf/releases/download/v4.11.0/QueryShelf-4.11.0-Windows-x64-Setup.exe)
 
-- **macOS（Apple Silicon）**：[QueryShelf-4.10.3-macOS-arm64.dmg](https://github.com/iihao/QueryShelf/releases/download/v4.10.3/QueryShelf-4.10.3-macOS-arm64.dmg)
-- **Windows x64**：[QueryShelf-4.10.3-Windows-x64-Setup.exe](https://github.com/iihao/QueryShelf/releases/download/v4.10.3/QueryShelf-4.10.3-Windows-x64-Setup.exe)
+SHA-256 校验值见 [v4.11.0 Releases](https://github.com/iihao/QueryShelf/releases/tag/v4.11.0) 中的 `.sha256` 与 `SHA256SUMS.txt`。历史版本可在 [Releases](https://github.com/iihao/QueryShelf/releases) 查看。
 
 安装包当前未配置商业代码签名证书：macOS 首次打开可能需要在 Finder 中右键「打开」，Windows SmartScreen 可能提示未知发布者。Windows 版说明与构建方式见 [docs/windows-shell.md](docs/windows-shell.md)。源码构建：`npm ci`、`npm test`、`bash build.sh ./QueryShelf.app`；安装包构建：`npm run dist:mac` / `npm run dist:win`。
 
