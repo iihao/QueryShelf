@@ -74,14 +74,14 @@ function navigate(mode,name='',push=false,q='',queryId=''){
  if(!push&&$('.tablesPage'))$('.tablesPage').scrollTop=0
 }
 import {processText,detect} from './process.js'
-import {createIcons,Tag,Sparkles,Settings,X,History,Pencil,BookOpen,Workflow,Layers,Search,ClipboardPlus,Inbox,Star,Database,FileText,CodeXml,Braces,FolderOpen,Copy,Trash2,Table2,Lightbulb,ArrowRight,Check,ChevronRight,Hash,Upload,Tags,Bookmark,ChevronDown,ChevronUp,ArrowDownWideNarrow,ListFilter,ArrowLeft,ListCollapse,List,FileCode2,PanelLeft,LocateFixed,Scan,Maximize2,Minimize2,Minus,Plus,Network,Users,Info} from 'lucide'
+import {createIcons,Tag,Sparkles,Settings,X,History,Pencil,BookOpen,Workflow,Layers,Search,ClipboardPlus,Inbox,Star,Database,FileText,CodeXml,Braces,FolderOpen,Copy,Trash2,Table2,Lightbulb,ArrowRight,Check,ChevronRight,Hash,Download,Upload,Tags,Bookmark,ChevronDown,ChevronUp,ArrowDownWideNarrow,ListFilter,ArrowLeft,ListCollapse,List,FileCode2,PanelLeft,LocateFixed,Scan,Maximize2,Minimize2,Minus,Plus,Network,Users,Info} from 'lucide'
 import hl from 'highlight.js/lib/core'
 import sql from 'highlight.js/lib/languages/sql'
 import json from 'highlight.js/lib/languages/json'
 import xml from 'highlight.js/lib/languages/xml'
 import markdown from 'highlight.js/lib/languages/markdown'
 for(const [k,v] of Object.entries({SQL:sql,JSON:json,MD:markdown,HTML:xml}))hl.registerLanguage(k.toLowerCase(),v)
-const icons=()=>createIcons({icons:{Tag,Sparkles,Settings,X,History,Pencil,BookOpen,Workflow,Layers,Search,ClipboardPlus,Inbox,Star,Database,FileText,CodeXml,Braces,FolderOpen,Copy,Trash2,Table2,Lightbulb,ArrowRight,Check,ChevronRight,Hash,Upload,Tags,Bookmark,ChevronDown,ChevronUp,ArrowDownWideNarrow,ListFilter,ArrowLeft,ListCollapse,List,FileCode2,PanelLeft,LocateFixed,Scan,Maximize2,Minimize2,Minus,Plus,Network,Users,Info}})
+const icons=()=>createIcons({icons:{Tag,Sparkles,Settings,X,History,Pencil,BookOpen,Workflow,Layers,Search,ClipboardPlus,Inbox,Star,Database,FileText,CodeXml,Download,Braces,FolderOpen,Copy,Trash2,Table2,Lightbulb,ArrowRight,Check,ChevronRight,Hash,Upload,Tags,Bookmark,ChevronDown,ChevronUp,ArrowDownWideNarrow,ListFilter,ArrowLeft,ListCollapse,List,FileCode2,PanelLeft,LocateFixed,Scan,Maximize2,Minimize2,Minus,Plus,Network,Users,Info}})
 const $=s=>document.querySelector(s)
 const desktop=window.queryShelf
 const send=(op,args={})=>desktop?desktop.send({op,...args}):window.webkit.messageHandlers.host.postMessage({op,...args})
@@ -639,7 +639,13 @@ $('#search').oninput=async()=>{
  render()
 }
 document.addEventListener('change',async e=>{
- const {tableOption,order}=e.target.dataset
+ const {tableOption,order,teamFilter}=e.target.dataset
+ if(teamFilter){
+  team.filterBy(teamFilter,e.target.value)
+  if($('.teamPickList'))$('.teamPickList').scrollTop=0
+  $('.teamFilters select[data-team-filter="'+teamFilter+'"]')?.focus({preventScroll:true})
+  return
+ }
  if(!order&&!tableOption)return
  if(editing&&!await commitEdit())return
  if(tableOption){

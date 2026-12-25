@@ -6,7 +6,7 @@ const fmt=n=>{const x=Number(n);return Number.isFinite(x)&&x>0?dateFmt.format(ne
 export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],personalLineage=()=>({})}){
  let payload=normalizeTeamPayload(null),busy=false,message='',error='',conflict=[]
  let selection=new Set(),selectionDirty=false,pickKind='',pickStatus='',query=''
- let tabKey='share',includeDDL=false,limit=100,management=true,review=null,choices={},initial=new Set()
+ let showRepo=false,tabKey='share',includeDDL=false,limit=100,management=true,review=null,choices={},initial=new Set()
  function emitChange(refresh=false){try{onChange?.(refresh)}catch(e){setTimeout(()=>{throw e})}}
  function sharedSnippetIds(){return new Set(payload.rows.filter(r=>!r.ddl).map(r=>r.id))}
  function autoLineageIds(){
@@ -22,6 +22,10 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
    for(const id of selection)if(!old.has(id)&&local.has(id)&&!auto.has(id))next.add(id)
   }
   selection=next;selectionDirty=preserve
+ }
+ function selectionChanged(){
+  selectionDirty=initial.size!==selection.size||[...initial].some(id=>!selection.has(id))
+  emitChange()
  }
  function localRowMap(){return new Map(localRows().map(r=>[r.id,r]))}
  function candidateRows(){
@@ -48,81 +52,68 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   if(!needle)return true
   return [r.name,r.kind,r.id,r.file,...(r.tags||[])].some(s=>String(s||'').toLowerCase().includes(needle))
  }
- function filteredEntries(q,{kind=true,status=true}={}){
-  const text=String(q||'').trim().toLowerCase()
-  return pickEntries().filter(e=>
-   (!kind||!pickKind||e.r.kind===pickKind)&&
-   (!status||!pickStatus||e.status===pickStatus)&&
-   matchesQuery(e.r,text))
- }
- function uniqueKinds(entries){
-  const counts=new Map()
-  for(const e of entries)counts.set(e.r.kind,(counts.get(e.r.kind)||0)+1)
-  return [...counts.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]))
- }
- // Long explanations live in hover/focus tooltips so the page stays scannable.
- function help(label,html,cls='',text=''){
-  return '<span class="teamHelp'+(text?' withText':'')+'" tabindex="0" aria-label="'+esc(label)+'">'+icon('info')+
-   (text?'<span>'+esc(text)+'</span>':'')+'<span class="teamTip'+(cls?' '+cls:'')+'">'+html+'</span></span>'
- }
- function stateInfo(){
-  const s=payload.state||{}
-  const status=[]
-  if(payload.configured){
-   if(s.git===false)status.push('<span class="teamChip warn">不是 Git 仓库</span>')
-   if(s.dirty)status.push('<span class="teamChip warn">'+esc(s.dirty)+' 项未提交修改</span>')
-   if(s.upstream){
-    if(s.ahead)status.push('<span class="teamChip">待上传 '+esc(s.ahead)+'</span>')
-    if(s.behind)status.push('<span class="teamChip">待下载 '+esc(s.behind)+'</span>')
-    if(!s.ahead&&!s.behind)status.push('<span class="teamChip good">本地无待推送提交</span>')
-   }else status.push('<span class="teamChip warn">未设置上游分支</span>')
-  }
-  return status.join('')
- }
  const stateLabel={pending:'待共享',shared:'已共享',changed:'版本不同',remote:'仅团队'}
- function selectionList(q){
-  const entries=filteredEntries(q)
-  if(!entries.length){
-   const total=pickEntries().length
-   return '<p class="teamEmptyRow">'+(total?'没有匹配的片段':'还没有可共享的片段')+'</p>'
-  }
-  return entries.map(({r,status})=>{
-   const checked=selection.has(r.id)
-   if(status==='remote')return '<button class="teamPick" data-teamrow="'+esc(r.id)+'">'+icon('book-open')+'<b class="'+esc(r.kind)+'">'+esc(r.kind)+'</b><span class="teamPickName">'+esc(r.name)+'</span><small class="pickState remote">仅团队 · 查看</small></button>'
-   return '<button class="teamPick'+(checked?' on':'')+'" data-teampick="'+esc(r.id)+'" role="checkbox" aria-checked="'+checked+'" title="'+esc(r.name)+'">'+
-    '<span class="teamCheck" aria-hidden="true">'+(checked?icon('check'):'')+'</span>'+
-    '<b class="'+esc(r.kind)+'">'+esc(r.kind)+'</b><span class="teamPickName">'+esc(r.name)+'</span>'+
-    '<small class="pickState '+status+'">'+stateLabel[status]+'</small></button>'
-  }).join('')
+ function filterEntries(all,q){
+  return all.filter(({r,status})=>(!pickKind||r.kind===pickKind)&&(!pickStatus||status===pickStatus)&&matchesQuery(r,q))
  }
- function pickerHtml(q){
-  const queryEntries=filteredEntries(q,{kind:false,status:false})
-  const statusEntries=filteredEntries(q,{status:false})
-  const kindEntries=filteredEntries(q,{kind:false})
-  const matches=filteredEntries(q)
+ function filterSelect(key,label,current,values,counts){
+  return '<select aria-label="按'+label+'筛选" data-team-filter="'+key+'"'+(busy?' disabled':'')+'>'+
+   [['','全部'+label],...values].map(([value,name])=>'<option value="'+esc(value)+'"'+(current===value?' selected':'')+'>'+esc(name)+' · '+(counts.get(value)||0)+'</option>').join('')+'</select>'
+ }
+ function checkbox(state){
+  return '<span class="teamCheck" aria-hidden="true">'+(state?icon(state==='mixed'?'minus':'check'):'')+'</span>'
+ }
+ function fileName(r){
+  return '<span class="entryTitle teamFileName"><b class="'+esc(r.kind)+'">'+esc(r.kind)+'</b><span>'+esc(r.name)+'</span></span><time>'+esc(fmt(r.modified||r.time))+'</time>'
+ }
+ function pickRow({r,status}){
+  const checked=selection.has(r.id),readOnly=status==='remote'
+  const action=readOnly?'data-teamrow="'+esc(r.id)+'"':'data-teampick="'+esc(r.id)+'" role="checkbox" aria-checked="'+checked+'"'
+  const label=readOnly?'仅团队 · 查看':stateLabel[status]
+  return '<button class="teamPick" '+action+' title="'+esc(r.name)+'"'+(busy&&!readOnly?' disabled':'')+'>'+
+   (readOnly?icon('book-open'):checkbox(checked))+fileName(r)+'<span class="pickState '+status+'">'+label+'</span></button>'
+ }
+ function sharePanel(q){
+  const all=pickEntries(),matches=filterEntries(all,q)
+  const kinds=new Map(),statuses=new Map()
+  const add=(counts,key)=>counts.set(key,(counts.get(key)||0)+1)
+  let pending=0,candidates=0
+  for(const {r,status} of all){
+   if(status==='pending')pending++
+   if(status!=='remote')candidates++
+   if(!matchesQuery(r,q))continue
+   if(!pickStatus||pickStatus===status){add(kinds,'');add(kinds,r.kind)}
+   if(!pickKind||pickKind===r.kind){add(statuses,'');add(statuses,status)}
+  }
   const visible=matches.filter(e=>e.status!=='remote')
-  const all=pickEntries()
-  const pending=all.filter(e=>e.status==='pending').length
-  const kinds=uniqueKinds(all)
-  const kindCount=k=>queryEntries.filter(e=>e.r.kind===k).length
-  const statusCount=s=>statusEntries.filter(e=>e.status===s).length
-  const visibleSelected=visible.some(e=>selection.has(e.r.id))
-  const kindChip=(value,label,n)=>'<button class="teamFilter'+(pickKind===value?' on':'')+'" data-team="filter-kind" data-kind="'+esc(value)+'" aria-pressed="'+(pickKind===value)+'">'+esc(label)+' <small>'+n+'</small></button>'
-  const statusChip=(value,label,n,always=false)=>(!always&&!n&&pickStatus!==value)?'':'<button class="teamFilter'+(pickStatus===value?' on':'')+'" data-team="filter-status" data-status="'+esc(value)+'" aria-pressed="'+(pickStatus===value)+'">'+esc(label)+' <small>'+n+'</small></button>'
-  return '<div class="teamPickFilters">'+
-   '<div class="teamFilterRow"><span>类型</span>'+kindChip('','全部',queryEntries.length)+kinds.map(([k])=>kindChip(k,k,kindCount(k))).join('')+'</div>'+
-   '<div class="teamFilterRow"><span>状态</span>'+statusChip('','全部',kindEntries.length,true)+statusChip('pending','待共享',statusCount('pending'),true)+statusChip('shared','已共享',statusCount('shared'),true)+statusChip('changed','版本不同',statusCount('changed'))+statusChip('remote','仅团队',statusCount('remote'))+'</div>'+
-  '</div>'+
-  '<div class="teamPickTools">'+
-   '<button data-team="pick-visible"'+(visible.length?'':' disabled')+'>全选当前结果 <small>'+visible.length+'</small></button>'+
-   '<button data-team="pick-unvisible"'+(visibleSelected?'':' disabled')+'>取消当前结果</button>'+
-   '<button data-team="pick-pending"'+(pending?'':' disabled')+'>全选待共享 <small>'+pending+'</small></button>'+
-   '<button data-team="pick-none"'+(selection.size?'':' disabled')+'>清空选择</button>'+
-   '<span>当前显示 '+matches.length+' 条</span>'+(selectionDirty?'<span><b>选择已更改，待同步</b></span>':'')+
-  '</div>'
+  const selected=visible.filter(e=>selection.has(e.r.id)).length
+  const full=selected>0&&selected===visible.length
+  const toggle=full?'取消当前结果':'全选当前结果'
+  const batch=(action,label,disabled)=>'<button data-team="'+action+'"'+(busy||disabled?' disabled':'')+'>'+label+'</button>'
+  const filters='<div class="tableFilters teamFilters">'+
+   filterSelect('kind','类型',pickKind,['SQL','MD','HTML','JSON'].map(k=>[k,k]),kinds)+
+   filterSelect('status','状态',pickStatus,Object.entries(stateLabel),statuses)+
+   (pickKind||pickStatus?batch('clear-filters','重置',false):'')+
+   '<span class="teamSelection" role="status">'+(selectionDirty?'待同步 · ':'')+'已选 '+selection.size+' / 可选 '+candidates+'</span>'+
+   (selected&&!full?batch('pick-unvisible','取消当前结果',false):'')+
+   batch('pick-pending','全选待共享',!pending)+batch('pick-none','清空选择',!selection.size)+'</div>'
+  const head='<div class="teamListHead"><button data-team="'+(full?'pick-unvisible':'pick-visible')+'" role="checkbox" aria-checked="'+(full?'true':selected?'mixed':'false')+'" title="'+toggle+'" aria-label="'+toggle+'"'+(!visible.length||busy?' disabled':'')+'>'+checkbox(full||selected&&'mixed')+'</button>'+
+   '<span>片段名称 · '+matches.length+'</span><span>最近修改</span><span>共享状态</span></div>'
+  return filters+'<div class="teamPickList" role="group" aria-label="共享片段和文件">'+head+
+   (matches.map(pickRow).join('')||'<p class="teamEmptyRow">'+(all.length?'没有匹配的片段':'还没有可共享的片段')+'</p>')+'</div>'
  }
  function tab(key,label,n){
   return '<button data-team="tab" data-key="'+key+'" aria-pressed="'+(tabKey===key)+'">'+label+' <small>'+n+'</small></button>'
+ }
+ function checkOption(action,label,checked,hint){
+  return '<button class="teamOption" role="checkbox" aria-checked="'+checked+'" data-team="'+action+'" title="'+esc(hint)+'"'+(busy?' disabled':'')+'>'+checkbox(checked)+label+'</button>'
+ }
+ function sections(q){
+  const n=payload.rows.filter(r=>includeDDL||!r.ddl).length
+  const tabs='<div class="typeBar teamTabs" role="group" aria-label="团队视图">'+tab('share','我的共享',selection.size)+tab('browse','团队资料',n)+tab('history','活动记录',payload.state.history?.length||0)+'</div>'
+  const option=tabKey==='share'?checkOption('management','同步数据管理',management,'一并发布 SQL 定义、标准口径、码表、字段绑定和手动血缘，包含关联片段全文。可在预览中逐项核对。'):
+   tabKey==='browse'?checkOption('include-ddl','包含 DDL',includeDDL,'在团队资料中显示 SQL 定义'):'<small>最近 12 次提交</small>'
+  return '<div class="teamViews">'+tabs+option+'</div>'+(tabKey==='share'?sharePanel(q):tabKey==='browse'?libraryPanel(q):activity(q))
  }
  const typeLabels={rows:'片段',standards:'标准口径',codebooks:'共享码表',bindings:'字段绑定',lineage:'数据血缘'}
  function summary(obj){
@@ -145,7 +136,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
    return '<div class="reviewLine"><div class="reviewName"><em class="'+(c.conflict||c.action==='remove'?'warn':'')+'">'+label+'</em><span>'+esc(c.name)+'</span><small>'+typeLabels[c.path.split('/')[0]]+(c.automatic?' · 自动':'')+'</small></div>'+
     '<div class="reviewChoices"><button data-team="compare" data-index="'+i+'">查看差异</button>'+choose('team',c.team?'保留团队':'跳过')+choose('local',action)+'</div></div>'
   }).join('')
-  return '<div class="teamPanel review"><div class="teamPanelHead"><div class="teamPanelTitle"><h4>发布前核对</h4><span class="teamBadge">已拉取 '+downloaded+' 个文件</span></div><button data-team="cancel-review">返回调整</button></div>'+
+  return '<div class="review"><div class="teamPanelHead"><div class="teamPanelTitle"><h3>发布前核对</h3><span class="teamReviewCount">已拉取 '+downloaded+' 个文件</span></div><button data-team="cancel-review">返回调整</button></div>'+
    '<p>新增 '+count('add')+'　更新 '+count('update')+'　移除 '+removed+'　'+(unresolved?'还有 '+unresolved+' 项待确认':'个人资料库保持不变')+'</p>'+
    (outgoing.length?'<details class="teamPending" open><summary>同时上传本地已有的 '+outgoing.length+' 个提交</summary><pre>'+esc([...outgoing,...pending].join('\n'))+'</pre></details>':'')+
    '<div class="reviewRows">'+(rows||'<p class="teamEmptyRow">没有新的个人资料变更</p>')+'</div>'+
@@ -153,14 +144,17 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
  }
  function activity(q){
   const items=(payload.state.history||[]).filter(x=>[x.id,x.author,x.title].join(' ').toLowerCase().includes(q))
-  return '<div class="teamPanel"><div class="teamPanelTitle"><h4>最近提交</h4><span class="teamBadge">本地仓库 · 最近 12 条</span></div><div class="teamHistory">'+(items.map(x=>'<div><time>'+esc(fmt(x.at))+'</time><b>'+esc(x.author)+'</b><span>'+esc(x.title)+'</span><code>'+esc(x.id)+'</code></div>').join('')||'<p class="teamEmptyRow">没有匹配的提交</p>')+'</div></div>'
+  const rows=items.map(x=>'<div class="teamEvent"><time>'+esc(fmt(x.at))+'</time><span title="'+esc(x.author)+'">'+esc(x.author)+'</span><span title="'+esc(x.title)+'">'+esc(x.title)+'</span><code>'+esc(x.id)+'</code></div>').join('')
+  return '<div class="teamHistory"><div class="teamListHead"><span>提交时间</span><span>提交人</span><span>提交说明</span><span>版本</span></div>'+(rows||'<p class="teamEmptyRow">没有匹配的提交</p>')+'</div>'
  }
  function libraryPanel(q){
   const items=payload.rows.filter(r=>(includeDDL||!r.ddl)&&(
    matchesQuery(r,q)||r.body.toLowerCase().includes(q)||r.raw.toLowerCase().includes(q)))
    .sort((a,b)=>(b.modified||b.time)-(a.modified||a.time))
-  const list=items.slice(0,limit).map(r=>'<button class="teamRowLink" data-teamrow="'+esc(r.id)+'"><b class="'+esc(r.kind)+'">'+esc(r.kind)+'</b><span>'+esc(r.name)+'</span><small>'+esc(fmt(r.modified||r.time))+'</small>'+icon('chevron-right')+'</button>').join('')
-  return '<div class="teamPanel"><div class="teamPanelHead"><div class="teamPanelTitle"><h4>团队资料</h4><span class="teamBadge">'+items.length+' 条</span></div><button class="teamFilter" data-team="include-ddl" aria-pressed="'+includeDDL+'">'+(includeDDL?'隐藏 DDL':'包含 DDL')+'</button></div><div class="teamRows">'+(list||'<p class="teamEmptyRow">没有匹配的共享片段</p>')+'</div>'+(items.length>limit?'<button data-team="more">显示更多 · 还有 '+(items.length-limit)+' 条</button>':'')+'</div>'
+  const list=items.slice(0,limit).map(r=>'<button class="teamRowLink" data-teamrow="'+esc(r.id)+'" title="'+esc(r.name)+'">'+fileName(r)+icon('chevron-right')+'</button>').join('')
+  return '<div class="teamRows"><div class="teamListHead"><span>片段名称 · '+items.length+'</span><span>最近修改</span></div>'+
+   (list||'<p class="teamEmptyRow">没有匹配的共享片段</p>')+
+   (items.length>limit?'<button class="loadMore" data-team="more">显示更多 · 还有 '+(items.length-limit)+' 条</button>':'')+'</div>'
  }
  function preview(mode){
   if(busy||!payload.configured)return
@@ -183,66 +177,55 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   selectionDirty=true
   return true
  }
+ function teamStatus(){
+  const s=payload.state,items=[]
+  if(s.git===false)items.push('不是 Git 仓库')
+  else if(!s.upstream)items.push('未设置上游分支')
+  if(s.dirty)items.push(s.dirty+' 项未提交修改')
+  if(s.ahead)items.push('待上传 '+s.ahead)
+  if(s.behind)items.push('待下载 '+s.behind)
+  const last=s.lastSync?'上次同步 '+fmt(s.lastSync):'尚未同步'
+  return '<small>'+esc(last)+'</small>'+(items.length?'<small class="teamNotice">'+esc(items.join(' · '))+'</small>':'')
+ }
+ function repository(){
+  const s=payload.state
+  const assetCounts='SQL 定义 '+payload.rows.filter(r=>r.ddl).length+' · 标准口径 '+payload.standards.length+' · 共享码表 '+payload.books.length+' · 血缘条目 '+Object.keys(payload.lineage).length
+  return '<div id="teamRepoDetails"'+(showRepo?'':' hidden')+'>'+
+   '<div><span>本机仓库</span><code>'+esc(payload.path)+'</code><button data-team="open">'+icon('folder-open')+'打开目录</button></div>'+
+   '<div><span>当前分支</span><code>'+esc(s.branch||'—')+' → '+esc(s.upstream||'—')+'</code><button data-team="reload" title="重读本机仓库，不连接远端">'+icon('history')+'重新读取</button></div>'+
+   '<div><span>最近提交</span><span>'+esc(fmt(s.lastCommitAt))+'　'+esc(s.lastCommit||'')+'</span></div>'+
+   '<div><span>团队资料</span><span>'+assetCounts+'</span></div>'+
+   '<p>「只拉取」仅更新本机团队库。「预览同步」先拉取，再列出拟发布的变更，确认后才会上传。同步数据管理时会带上手动血缘关联的片段全文。</p></div>'
+ }
+ function notices(){
+  const conflictList=conflict.map(x=>'<li><code>'+esc(x)+'</code></li>').join('')
+  return (error?'<p class="teamAlert" role="alert">'+esc(error)+'</p>':'')+
+   (conflict.length?'<div class="teamConflict">同步冲突<ul>'+conflictList+'</ul>请先在 Git 中比较并合并这些文件，再重新预览。</div>':'')+
+   (message?'<p class="teamMessage" role="status">'+esc(message)+'</p>':'')+
+   (payload.problems?.length&&payload.configured?'<details class="teamProblems"><summary>有 '+payload.problems.length+' 条内容未载入</summary><ul>'+payload.problems.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></details>':'')
+ }
  function page(q=''){
-  if(!payload.configured){
-   const onboard='<strong>第一次使用</strong><br>1. 使用内网 Git 服务或<strong>私有</strong>仓库，向管理员获取地址。<br>2. 克隆到本机，例如：<code>git clone &lt;私有仓库地址&gt; &quot;$HOME/Library/Application Support/QueryShelf/Team&quot;</code><br>3. 点击「选择团队内容仓库」，选中包含 <code>queryshelf.team.json</code> 的目录。<br>可先只拉取团队资料。发布前请检查变更清单和原文。'
-   return '<div class="explore teamPage">'+
-    '<div class="teamHead"><div class="teamIdentity"><span class="teamAvatar">'+icon('users')+'</span><div class="teamHeadText"><div class="teamTitleRow"><h2>团队同步</h2></div><div class="teamPathLine">尚未连接团队内容仓库</div></div></div></div>'+
-    (error?'<p class="teamAlert">'+esc(error)+'</p>':'')+
-    '<div class="teamEmptyCard"><span class="teamEmptyIcon">'+icon('folder-open')+'</span><h3>'+(busy?'正在连接团队…':'连接团队内容仓库')+'</h3><div class="teamStartText">从局域网共享盘加入团队，或为同事创建一个空的共享库。</div><div class="teamEmptyActions">'+
-    '<button class="primary" data-team="connect">'+icon('users')+'加入团队</button><button data-team="connect" data-key="create">创建团队</button></div><div class="teamEmptyActions"><button data-team="choose">'+icon('folder-open')+'选择团队内容仓库</button>'+
-    help('第一次使用说明',onboard,'left wide','使用说明')+
-    '</div></div></div>'
-  }
-  const s=payload.state||{},m=payload.manifest||{}
-  const autoDDL=payload.rows.filter(r=>r.ddl).length
-  const counts=[['SQL 定义',autoDDL],['标准口径',payload.standards.length],['共享码表',payload.books.length],['血缘条目',Object.keys(payload.lineage).length]]
-  const candidates=pickEntries().filter(e=>e.status!=='remote').length
-  const syncTip='<strong>本地优先</strong><br>只拉取不会上传本机内容。预览同步会拉取新提交并核对变更，确认后才会发布。需要写入权限才能推送。'
-  const autoTip='包含本机 SQL 定义、标准口径、共享码表、字段绑定、手动血缘及其依赖的片段全文。可在「我的共享」中关闭。'
-  const shareTip='勾选将发布个人片段。取消勾选已共享的本机片段会列入待移除清单，预览时可以保留团队版本。仅团队的资料只能查看。'
-  const toolsTip='只重新读取本机团队库。要从共享盘或远端获取新提交，请点击「只拉取」。'
-  query=String(q||'')
-  const picker=tabKey==='share'&&!review?pickerHtml(query):'',pickList=tabKey==='share'&&!review?selectionList(query):''
-  const browsing=tabKey==='browse',history=tabKey==='history'
-  const tabs='<div class="teamTabs">'+tab('share','我的共享',selection.size)+tab('browse','团队资料',payload.rows.filter(r=>includeDDL||!r.ddl).length)+tab('history','活动记录',s.history?.length||0)+'</div>'
-  const share='<div class="teamPanel"><div class="teamPanelHead"><div class="teamPanelTitle"><h4>共享片段和文件</h4><span class="teamBadge">已选 '+selection.size+' / 可选 '+candidates+'</span>'+help('选择说明',shareTip,'left wide')+'</div>'+
-   '<button class="teamFilter" data-team="management" aria-pressed="'+management+'">'+(management?'✓ 同步数据管理':'本次仅同步片段')+'</button></div>'+picker+'<div class="teamPickList">'+pickList+'</div></div>'
-  return '<div class="explore teamPage">'+
-   '<div class="teamHead">'+
-    '<div class="teamIdentity"><span class="teamAvatar">'+icon('users')+'</span><div class="teamHeadText">'+
-     '<div class="teamTitleRow"><h2>'+esc(m.teamName||'团队知识库')+'</h2>'+help('同步说明',syncTip,'left wide','同步说明')+'</div>'+
-     '<div class="teamPathLine" title="'+esc(payload.path||'')+'">'+icon('folder-open')+'<span>'+esc(payload.path||'')+'</span></div>'+
-     '<div class="teamChips">'+stateInfo()+'</div>'+
-    '</div></div>'+
-    '<div class="teamActions"><button data-team="connect">切换团队</button><button data-team="open" title="打开本机团队目录">'+icon('folder-open')+'</button>'+
-     (review?'':'<button data-team="pull"'+(busy?' disabled':'')+'>'+icon('arrow-down-wide-narrow')+'只拉取</button><button class="primary" data-team="sync"'+(busy?' disabled':'')+'>'+icon('upload')+(busy?'检查中…':'预览同步')+'</button>')+'</div>'+
-   '</div>'+
-   (error?'<p class="teamAlert">'+esc(error)+'</p>':'')+
-   (conflict.length?'<div class="teamConflict"><strong>同步冲突，涉及以下文件</strong><ul>'+conflict.map(x=>'<li><code>'+esc(x)+'</code></li>').join('')+'</ul><p>请勿强推。使用 Git 工具查看差异并合并后再次点击同步；其他未冲突内容可随后继续同步。</p></div>':'')+
-   (message?'<p class="teamMessage">'+esc(message)+'</p>':'')+
-   (payload.problems?.length?'<details class="teamProblems"><summary>有 '+payload.problems.length+' 条内容未载入</summary><ul>'+payload.problems.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></details>':'')+
-   (review?'':'<div class="teamAutoBar">'+
-    '<div class="teamAutoMain"><span class="teamAutoIcon">'+icon('layers')+'</span><div class="teamAutoText"><small>团队资料概览</small><strong>'+(management?'自动同步的数据管理':'已暂停数据管理同步')+'</strong></div>'+help('自动同步说明',autoTip,'right')+'</div>'+
-    '<div class="teamStats">'+counts.map(([label,n])=>'<div class="teamCount"><strong>'+esc(n)+'</strong><small>'+esc(label)+'</small></div>').join('')+'</div>'+
-   '</div>'+
-   '<div class="teamStatusBar">'+
-    '<div class="teamStatusItem"><small>分支</small><span>'+esc(s.branch||'—')+'</span></div>'+
-    '<div class="teamStatusItem"><small>上游</small><span>'+esc(s.upstream||'—')+'</span></div>'+
-    '<div class="teamStatusItem"><small>最近提交</small><span>'+esc(fmt(s.lastCommitAt))+(s.lastCommit?' · '+esc(s.lastCommit):'')+'</span></div>'+
-    '<div class="teamStatusItem"><small>上次同步</small><span>'+esc(fmt(s.lastSync))+'</span></div>'+
-    '<div class="teamStatusActions"><button data-team="reload" title="重新读取本机团队仓库">'+icon('history')+'重新读取</button>'+help('重新读取说明',toolsTip)+'</div>'+
-   '</div>'+
-   '')+
-   (review?reviewPanel():tabs+(history?activity(query):browsing?libraryPanel(query):share))+
-  '</div>'
+  query=String(q||'').trim().toLowerCase()
+  const disabled=busy?' disabled':''
+  if(!payload.configured)return '<div class="explore teamPage"><div class="teamHead"><h2>团队同步</h2></div>'+notices()+
+   '<div class="empty teamStart"><span>'+icon('users')+'</span><h1>'+(busy?'正在连接团队…':'连接团队资料库')+'</h1>'+
+   '<p>从局域网共享盘加入团队，或新建一个团队库与同事共享资料。</p>'+
+   '<div><button class="primary" data-team="connect"'+disabled+'>加入团队</button><button data-team="connect" data-key="create"'+disabled+'>创建团队</button></div>'+
+   '<button data-team="choose" title="选择包含 queryshelf.team.json 的本地 Git 克隆目录"'+disabled+'>'+icon('folder-open')+'选择团队内容仓库</button></div></div>'
+  const name=esc(payload.manifest.teamName||'团队知识库')
+  const actions='<div class="teamActions"><button data-team="connect"'+disabled+'>'+icon('users')+'切换团队</button>'+
+   '<button data-team="pull" title="只获取团队更新，不上传本机资料"'+disabled+'>'+icon('download')+'只拉取</button>'+
+   '<button class="primary" data-team="sync"'+disabled+'>'+icon('upload')+'预览同步</button></div>'
+  const details='<button class="teamDisclosure" data-team="details" aria-controls="teamRepoDetails" aria-expanded="'+showRepo+'">仓库详情'+icon(showRepo?'chevron-up':'chevron-down')+'</button>'
+  const head='<div class="teamHead"><div class="teamIdentity"><h2 title="'+name+'">'+name+'</h2><div>'+teamStatus()+(review?'':details)+'</div></div>'+(review?'':actions)+'</div>'
+  return '<div class="explore teamPage">'+head+(review?'':repository())+notices()+(review?reviewPanel():sections(query))+'</div>'
  }
  function receive(kind,data){
   if(kind==='teamConnectCancelled'){busy=false;message='';emitChange();return true}
   if(kind==='teamLoaded'){
    const changed=data?.path!==payload.path
    payload=normalizeTeamPayload(data);busy=false
-   if(changed){selectionDirty=false;tabKey='share';pickKind='';pickStatus='';management=true}
+   if(changed){showRepo=false;selectionDirty=false;tabKey='share';pickKind='';pickStatus='';management=true}
    message='';error=data?.error||'';conflict=[];review=null;choices={}
    resetSelection(selectionDirty);emitChange(true);return true
   }
@@ -266,6 +249,13 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   }
   return false
  }
+ function filterBy(key,value){
+  if(busy||review)return
+  if(key==='kind')pickKind=value
+  else if(key==='status')pickStatus=value
+  else return
+  emitChange()
+ }
  function click(button){
   const d=button.dataset
   if(d.teamrow!=null){viewRow(d.teamrow);return true}
@@ -273,7 +263,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   if(d.teampick!=null){
    if(!localRowMap().has(d.teampick)||review)return true
    if(selection.has(d.teampick))selection.delete(d.teampick);else selection.add(d.teampick)
-   selectionDirty=true;emitChange();return true
+   selectionChanged();return true
   }
   if(d.team!=null){
    if(d.team==='connect'){connectMode(d.key||'join');return true}
@@ -298,22 +288,22 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
    }
    if(d.team==='open'){send('teamOpenFolder');return true}
    if(d.team==='reload'){busy=false;send('teamReload');return true}
-   if(d.team==='filter-kind'){const kind=d.kind||'';pickKind=pickKind===kind?'':kind;emitChange();return true}
-   if(d.team==='filter-status'){const status=d.status||'';pickStatus=pickStatus===status?'':status;emitChange();return true}
+   if(d.team==='details'){showRepo=!showRepo;emitChange();return true}
+   if(d.team==='clear-filters'){pickKind='';pickStatus='';emitChange();return true}
    if(d.team==='pick-visible'){
-    for(const {r,status} of filteredEntries(query))if(status!=='remote')selection.add(r.id)
-    selectionDirty=true;emitChange();return true
+    for(const {r,status} of filterEntries(pickEntries(),query))if(status!=='remote')selection.add(r.id)
+    selectionChanged();return true
    }
    if(d.team==='pick-unvisible'){
-    const visible=new Set(filteredEntries(query).map(e=>e.r.id))
+    const visible=new Set(filterEntries(pickEntries(),query).map(e=>e.r.id))
     selection=new Set([...selection].filter(id=>!visible.has(id)))
-    selectionDirty=true;emitChange();return true
+    selectionChanged();return true
    }
    if(d.team==='pick-pending'){
     for(const {r,status} of pickEntries())if(status==='pending')selection.add(r.id)
-    selectionDirty=true;emitChange();return true
+    selectionChanged();return true
    }
-   if(d.team==='pick-none'){selection.clear();selectionDirty=true;emitChange();return true}
+   if(d.team==='pick-none'){selection.clear();selectionChanged();return true}
   }
   return false
  }
@@ -378,5 +368,5 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   const key=JSON.stringify([String(table).toLowerCase(),String(field).toLowerCase()])
   return Object.prototype.hasOwnProperty.call(payload.bindings,key)
  }
- return {page,receive,click,bind,canClose,selectForReview,viewRow,configured,rows,rules,books,bindings,lineage,mergedRows,mergedRules,mergedLineage,mergedBooks,codebookData,count,bookIds,hasTeamField}
+ return {page,receive,click,filterBy,bind,canClose,selectForReview,viewRow,configured,rows,rules,books,bindings,lineage,mergedRows,mergedRules,mergedLineage,mergedBooks,codebookData,count,bookIds,hasTeamField}
 }
