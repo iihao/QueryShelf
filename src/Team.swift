@@ -10,9 +10,12 @@ private func teamSafeID(_ value:String)->Bool{
  return value.unicodeScalars.allSatisfy{allowed.contains($0)} && !value.hasPrefix(".")
 }
 private func teamSanitizedRemote(_ raw:String)->String{
+ // scp-like SSH remotes (git@host:path) and local paths have no userinfo URL
+ // to strip; URLComponents would percent-encode their colon.
+ if !raw.contains("://"){return raw}
  if var components=URLComponents(string:raw){
   components.user=nil;components.password=nil
-  return components.string ?? ""
+  return components.string ?? raw
  }
  return raw
 }

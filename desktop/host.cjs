@@ -590,7 +590,7 @@ class Host {
     state.branch = String(this.gitSync(['branch', '--show-current'], repo).stdout || '').trim()
     const remote = this.gitSync(['remote', 'get-url', 'origin'], repo)
     if (remote.status === 0) {
-      state.remote = String(remote.stdout || '').trim().replace(/^(https?:\/\/)[^/@]+@/, '$1')
+      state.remote = String(remote.stdout || '').trim().replace(/^((?:https?|ssh|git):\/\/)[^/@]+@/i, '$1')
     }
     const upstream = this.gitSync(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], repo)
     if (upstream.status === 0) {
