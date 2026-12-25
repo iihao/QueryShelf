@@ -53,6 +53,12 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   return [r.name,r.kind,r.id,r.file,...(r.tags||[])].some(s=>String(s||'').toLowerCase().includes(needle))
  }
  const stateLabel={pending:'待共享',shared:'已共享',changed:'版本不同',remote:'仅团队'}
+ function remoteInfo(remote){
+  const name=String(remote||'').trim()
+  if(!name)return {name:'',kind:''}
+  const network=/^(?:https?|ssh|git):\/\//i.test(name)||/^[^@\s/]+@[^:\s/]+:/.test(name)
+  return {name,kind:!network?'局域网共享盘':/github\.com[:/]/i.test(name)?'GitHub 远程仓库':'远程 Git 仓库'}
+ }
  function filterEntries(all,q){
   return all.filter(({r,status})=>(!pickKind||r.kind===pickKind)&&(!pickStatus||status===pickStatus)&&matchesQuery(r,q))
  }
@@ -188,11 +194,12 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   return '<small>'+esc(last)+'</small>'+(items.length?'<small class="teamNotice">'+esc(items.join(' · '))+'</small>':'')
  }
  function repository(){
-  const s=payload.state
+  const s=payload.state,remote=remoteInfo(s.remote)
   const assetCounts='SQL 定义 '+payload.rows.filter(r=>r.ddl).length+' · 标准口径 '+payload.standards.length+' · 共享码表 '+payload.books.length+' · 血缘条目 '+Object.keys(payload.lineage).length
   return '<div id="teamRepoDetails"'+(showRepo?'':' hidden')+'>'+
    '<div><span>本机仓库</span><code>'+esc(payload.path)+'</code><button data-team="open">'+icon('folder-open')+'打开目录</button></div>'+
    '<div><span>当前分支</span><code>'+esc(s.branch||'—')+' → '+esc(s.upstream||'—')+'</code><button data-team="reload" title="重读本机仓库，不连接远端">'+icon('history')+'重新读取</button></div>'+
+   '<div><span>远端来源</span><span>'+(remote.name?'<span class="teamRemoteKind">'+esc(remote.kind)+'</span><code>'+esc(remote.name)+'</code>':'—')+'</span></div>'+
    '<div><span>最近提交</span><span>'+esc(fmt(s.lastCommitAt))+'　'+esc(s.lastCommit||'')+'</span></div>'+
    '<div><span>团队资料</span><span>'+assetCounts+'</span></div>'+
    '<p>「只拉取」仅更新本机团队库。「预览同步」先拉取，再列出拟发布的变更，确认后才会上传。同步数据管理时会带上手动血缘关联的片段全文。</p></div>'
@@ -209,9 +216,13 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   const disabled=busy?' disabled':''
   if(!payload.configured)return '<div class="explore teamPage"><div class="teamHead"><h2>团队同步</h2></div>'+notices()+
    '<div class="empty teamStart"><span>'+icon('users')+'</span><h1>'+(busy?'正在连接团队…':'连接团队资料库')+'</h1>'+
-   '<p>从局域网共享盘加入团队，或新建一个团队库与同事共享资料。</p>'+
-   '<div><button class="primary" data-team="connect"'+disabled+'>加入团队</button><button data-team="connect" data-key="create"'+disabled+'>创建团队</button></div>'+
-   '<button data-team="choose" title="选择包含 queryshelf.team.json 的本地 Git 克隆目录"'+disabled+'>'+icon('folder-open')+'选择团队内容仓库</button></div></div>'
+   '<p>选择团队库的存放位置：局域网共享盘，或 GitHub 等远程 Git 仓库。</p>'+
+   '<div class="teamModes">'+
+    '<div class="teamMode"><span class="teamModeName">局域网共享盘</span><small>直接连接共享目录中的 QueryShelf-Team.git，由共享盘权限控制读写。</small>'+
+     '<div class="teamModeActions"><button class="primary" data-team="connect"'+disabled+'>加入团队</button><button data-team="connect" data-key="create"'+disabled+'>创建团队</button></div></div>'+
+    '<div class="teamMode"><span class="teamModeName">GitHub / 远程 Git 仓库</span><small>先在本机 git clone 私有仓库，再选择该克隆目录；拉取和上传使用本机 Git 凭据。</small>'+
+     '<div class="teamModeActions"><button data-team="choose" title="选择包含 queryshelf.team.json 的本地 Git 克隆目录"'+disabled+'>选择本地克隆目录</button></div></div>'+
+   '</div></div></div>'
   const name=esc(payload.manifest.teamName||'团队知识库')
   const actions='<div class="teamActions"><button data-team="connect"'+disabled+'>'+icon('users')+'切换团队</button>'+
    '<button data-team="pull" title="只获取团队更新，不上传本机资料"'+disabled+'>'+icon('download')+'只拉取</button>'+
@@ -324,7 +335,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   dialog.dataset.mode=mode
   for(const b of dialog.querySelectorAll('[data-connect]'))b.setAttribute('aria-pressed',String(b.dataset.connect===mode))
   $('#teamNameLabel').hidden=!create
-  $('#teamConnectHint').textContent=create?'选择共享盘上的父目录。应用会新建 QueryShelf-Team.git，只发布团队名称和初始化提交。':'选择同事创建的 QueryShelf-Team.git 文件夹或其父目录。应用会在本机保留独立副本，离线也能使用。'
+  $('#teamConnectHint').textContent=create?'选择局域网共享盘上的父目录。应用会新建 QueryShelf-Team.git，只发布团队名称和初始化提交。':'选择局域网共享盘上同事创建的 QueryShelf-Team.git 文件夹或其父目录。应用会在本机保留独立副本，离线也能使用。'
   $('#teamConnectSubmit').textContent=create?'选择目录并创建':'选择目录并加入'
   $('#teamConnectError').textContent=''
   if(!dialog.open)dialog.showModal()

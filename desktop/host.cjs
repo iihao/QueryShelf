@@ -794,7 +794,7 @@ class Host {
         fs.mkdirSync(remote)
         await git('init','--bare','--shared=group','--initial-branch=main',remote)
       } else if (!fs.existsSync(path.join(remote,'HEAD')) || !fs.existsSync(path.join(remote,'objects'))) {
-        throw Error('请选择团队的共享 Git 目录。已有本地克隆请用「选择团队内容仓库」。')
+        throw Error('请选择团队的共享 Git 目录。已有本地克隆请用「选择本地克隆目录」。')
       }
       if (!fs.existsSync(repo)) await git('clone','--no-local','--',remote,repo)
       else {
@@ -821,7 +821,7 @@ class Host {
 
   async teamChoose() {
     if (this.teamSyncing) throw Error("正在同步，请稍候")
-    const result = await this.dialog.showOpenDialog({ properties: ['openDirectory'], title: '选择团队内容仓库', message: '选择本机已克隆的私有团队内容目录' })
+    const result = await this.dialog.showOpenDialog({ properties: ['openDirectory'], title: '选择本地克隆目录', message: '选择本机已克隆的私有团队内容目录' })
     if (result.canceled || !result.filePaths || !result.filePaths[0]) return
     const repo = fs.realpathSync(result.filePaths[0])
     this.readTeamManifest(repo)
@@ -833,7 +833,7 @@ class Host {
   async teamSync(selection, request = {mode:'direct'}) {
     if (this.teamSyncing) throw Error('正在同步，请稍候')
     const repo = this.teamRepoURL()
-    if (!repo) throw Error('请先选择团队内容仓库')
+    if (!repo) throw Error('请先选择本地克隆目录')
     this.readTeamManifest(repo)
     this.teamSyncing = true
     try {

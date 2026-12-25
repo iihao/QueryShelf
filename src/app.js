@@ -598,7 +598,7 @@ document.addEventListener('click',async e=>{
  case 'demo':queue.push([demo,'SQL']);pump();break
  case 'copy':send('copy',{text:original?active.raw:active.body});break
  case 'teamPublish':
-  if(!team.configured())return toast('请先在左侧「团队同步」选择团队内容仓库')
+  if(!team.configured())return toast('请先在左侧「团队同步」选择本地克隆目录')
   if(team.selectForReview(active)){navigate(teamPage,'',true);toast('已加入共享清单，点「预览同步」核对变更')}else toast('正在同步，请稍候')
   break
  case 'upload':send('upload');break

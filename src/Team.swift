@@ -289,7 +289,7 @@ extension App {
      try self.fm.createDirectory(at:remote,withIntermediateDirectories:false,attributes:[.posixPermissions:0o770])
      _=try git("init","--bare","--shared=group","--initial-branch=main",remote.path)
     }else if !self.fm.fileExists(atPath:remote.appendingPathComponent("HEAD").path) || !self.fm.fileExists(atPath:remote.appendingPathComponent("objects").path){
-     throw Failure("请选择团队的共享 Git 目录。已有本地克隆请用「选择团队内容仓库」。")
+     throw Failure("请选择团队的共享 Git 目录。已有本地克隆请用「选择本地克隆目录」。")
     }
     if !self.fm.fileExists(atPath:repo.path){
      _=try git("clone","--no-local","--",remote.path,repo.path)
@@ -322,7 +322,7 @@ extension App {
   guard !teamBusy else{throw Failure("正在同步，请稍候")}
   let panel=NSOpenPanel()
   panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=false
-  panel.title="选择团队内容仓库";panel.prompt="选择";panel.message="选择本机已克隆的私有团队内容目录，不需要把私有资料复制到 QueryShelf 应用目录。"
+  panel.title="选择本地克隆目录";panel.prompt="选择";panel.message="选择本机已克隆的私有团队内容目录，不需要把私有资料复制到 QueryShelf 应用目录。"
   guard panel.runModal() == .OK,let url=panel.url else{return}
   let repo=url.resolvingSymlinksInPath().standardizedFileURL
   _=try readTeamManifest(repo)
@@ -400,7 +400,7 @@ extension App {
 
  func startTeamSync(_ d:Row)throws{
   guard !teamBusy else{throw Failure("正在同步，请稍候")}
-  guard let repo=teamRepoURL() else{throw Failure("请先选择团队内容仓库")}
+  guard let repo=teamRepoURL() else{throw Failure("请先选择本地克隆目录")}
   _=try readTeamManifest(repo)
   let publish=d["op"] as? String=="teamPublish"
   let mode=publish ? "publish" : (["pull","confirm"].contains(d["mode"] as? String ?? "") ? d["mode"] as! String:"preview")
@@ -437,7 +437,7 @@ extension App {
   }
  }
  func openTeamFolder()throws{
-  guard let repo=teamRepoURL() else{throw Failure("请先选择团队内容仓库")}
+  guard let repo=teamRepoURL() else{throw Failure("请先选择本地克隆目录")}
   guard fm.fileExists(atPath:repo.path) else{throw Failure("团队仓库目录不存在")}
   NSWorkspace.shared.open(repo)
  }

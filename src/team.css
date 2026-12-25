@@ -27,6 +27,7 @@
 #teamRepoDetails{border-block:1px solid var(--line);padding:9px 12px;background:var(--sidebar);margin-bottom:14px}
 #teamRepoDetails>div{display:grid;grid-template-columns:65px minmax(0,1fr) auto;align-items:center;min-height:26px;gap:6px;color:var(--secondary);font-size:12px}
 #teamRepoDetails>div>:first-child{color:var(--muted)}
+#teamRepoDetails .teamRemoteKind{display:inline-block;margin-right:6px;padding:1px 6px;border-radius:4px;background:var(--soft);font-size:11px;color:var(--secondary);white-space:nowrap}
 #teamRepoDetails code{font:11.5px/1.5 Menlo,monospace;overflow-wrap:anywhere;user-select:text}
 #teamRepoDetails button{color:var(--green);padding:5px 6px;gap:5px}
 #teamRepoDetails p{margin:7px 0 0;font-size:12px;line-height:1.6}
@@ -79,13 +80,17 @@
 .teamPick[aria-checked=true] .teamFileName,.teamRowLink:hover .teamFileName,.pickState.shared{color:var(--green)}
 .pickState.changed{color:#965400}
 .teamEmptyRow{padding:50px 0;text-align:center;font-size:13px;color:var(--muted)}
-.teamStart{max-width:480px;display:flex;flex-direction:column;align-items:center}
+.teamStart{max-width:560px;width:100%;display:flex;flex-direction:column;align-items:center}
 .teamStart>span{padding:12px;border-radius:12px;background:var(--mint);color:var(--green);display:flex}
 .teamStart>span svg{width:26px;height:26px}
 .teamStart h1{margin:16px 0 0;font-size:19px}
-.teamStart p{font-size:13px;line-height:1.6;margin:8px 0 21px}
-.teamStart>div{display:flex;gap:10px}
-.teamStart>button{color:var(--muted);margin-top:9px;font-size:12px}
+.teamStart p{font-size:13px;line-height:1.6;margin:8px 0 20px;max-width:440px;text-align:center}
+.teamModes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%}
+.teamMode{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--sidebar);text-align:left}
+.teamModeName{display:block;font-size:13px;font-weight:600;color:var(--ink)}
+.teamMode>small{display:block;flex:1;font-size:12px;line-height:1.55;color:var(--muted);white-space:normal}
+.teamModeActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto}
+.teamModeActions button:not(.primary){border:1px solid var(--line);color:var(--secondary)}
 
 /* Publication review */
 .teamPage .review{display:flex;flex:1;flex-direction:column;min-height:300px;border-top:1px solid var(--line)}
@@ -114,6 +119,9 @@
  .teamActions button{padding-inline:9px}
  .teamFilters.tableFilters{gap:4px}
 }
+@media(max-width:700px){
+ .teamModes{grid-template-columns:1fr}
+}
 @media(max-width:800px){
  .teamHead{align-items:flex-start;flex-wrap:wrap}
  .teamFilters.tableFilters{row-gap:7px}
@@ -135,7 +143,8 @@
 #teamRowBody.compare b{display:block;position:sticky;top:0;color:var(--green);background:var(--sidebar);font:600 13px -apple-system,sans-serif;padding:12px 0}
 #teamConnectDialog{width:min(450px,90vw);padding:24px}
 #teamConnectDialog h2{font-size:17px;margin-right:auto}
-#teamConnectDialog .teamTabs{width:100%;margin:12px 0 18px}
+#teamConnectDialog .teamConnectScope{margin:12px 0 0;font-size:12px;font-weight:600;color:var(--ink)}
+#teamConnectDialog .teamTabs{width:100%;margin:6px 0 14px}
 #teamConnectDialog label{display:block;max-width:none;height:auto;background:transparent;box-shadow:none;padding:0;font-size:12px;color:var(--secondary);margin-bottom:13px}
 #teamConnectDialog input{width:100%;display:block;border:1px solid var(--line);padding:9px 11px;color:var(--ink);background:var(--sidebar);margin-top:6px;border-radius:8px}
 #teamConnectDialog footer{justify-content:space-between}
