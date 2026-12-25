@@ -1,0 +1,103 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src 'self';script-src 'self';style-src 'self' 'unsafe-inline'"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="chat.css">
+<link rel="stylesheet" href="library.css"><link rel="stylesheet" href="tableIndex.css"><link rel="stylesheet" href="explorer.css"><link rel="stylesheet" href="lineage.css"><link rel="stylesheet" href="tagEditor.css"><link rel="stylesheet" href="team.css">
+<body><aside></aside><main><header><button id="back" hidden title="返回" aria-label="返回"><i data-lucide="arrow-left"></i></button><label><i data-lucide="search"></i><input id="search" placeholder="搜索标题、标签、表名或正文" aria-label="搜索" type="search" autocomplete="off"><kbd>⌘ F</kbd></label><select title="粘贴时使用的格式"><option value="">自动识别</option><option>SQL</option><option>MD</option><option>HTML</option><option>JSON</option></select><button id="upload" title="从磁盘选择 MD、SQL、HTML、JSON 文本文件归档"><i data-lucide="upload"></i>导入文件</button><button class="primary" id="paste"><i data-lucide="clipboard-plus"></i>粘贴归档 <small>⌘ V</small></button></header><section></section><div id="studio" class="studioPage" data-view="write" hidden>
+<div class="heading"><em><i data-lucide="sparkles"></i></em><h2>AI 写 SQL</h2><div class="studioTabs"><button id="writeTab" class="studioTab">写 SQL</button><button id="chatHistory" class="studioTab">历史会话</button></div><button id="newChat">＋ 新会话</button><button id="setup"><i data-lucide="settings"></i><span id="modelTag">配置模型</span></button></div>
+<div class="workspace">
+<div class="context">
+<h4><span id="requestLabel">查询需求</span> <select id="dialect"><option>Vertica</option><option>通用 SQL</option><option>MySQL</option><option>PostgreSQL</option><option>Hive</option><option>Spark SQL</option><option>ClickHouse</option><option>BigQuery</option><option>SQL Server</option><option>Oracle</option><option>Trino</option><option>Snowflake</option></select></h4>
+<button id="roundInfo" hidden title="查看本次会话的历史版本"></button><textarea id="request" placeholder="例如，统计近 30 天各地区的订单金额和付费用户数，按金额倒序排列。" spellcheck="false"></textarea>
+<h4>本地参考 <small id="match"></small><button id="addRef" title="搜索表名或字段，手动添加重点关注表（始终优先发送）">＋ 添加重点表</button></h4>
+<small id="cacheStatus"></small><div id="references"></div>
+<div id="notice"></div>
+<div class="streamSetting"><input type="checkbox" id="stream" checked><span>流式输出</span><small>不兼容时可关闭</small></div><button id="generate" class="primary"><i data-lucide="sparkles"></i><span>生成 SQL</span></button>
+</div>
+<div class="writing">
+<h4>SQL 草稿 <small id="state"></small><button id="drafts" title="打开本地草稿目录"><i data-lucide="folder-open"></i></button></h4>
+<div id="progress" hidden>
+<div class="progressHead"><span class="activityDot"></span><strong id="phase" role="status"></strong><small id="elapsed"></small></div>
+<div id="stages"><span>本地匹配</span><span>模型响应</span><span>生成 SQL</span><span>解析结果</span></div>
+<div id="phaseInfo"></div><div id="latency"></div>
+<details id="processLog"><summary>查看参考与进度</summary><dl id="activity"></dl></details>
+</div>
+<pre id="liveSQL" hidden></pre>
+<textarea id="sql" spellcheck="false" autocorrect="off" autocapitalize="off" placeholder="生成结果会出现在这里。可直接修改，不会执行 SQL。"></textarea>
+<p id="answer"></p>
+<footer><button id="retryDraft" hidden>重试保存</button><button id="ignoreDraft" hidden>放弃未保存草稿</button><button id="formatAI">格式化</button><button id="copyAI">复制</button><button id="archiveAI" class="primary">归档 SQL</button></footer>
+</div></div>
+<div class="chatLayout" id="chatView"><div class="chatSide"><div class="chatCountRow"><span>会话列表</span><small id="chatCount"></small></div><input id="chatQuery" type="search" placeholder="搜索需求或 SQL" autocomplete="off"><div id="chatRows"></div></div><div id="chatDetail"></div></div></div></main>
+<dialog id="removeDialog"><h3 id="deleteTitle">移入回收站？</h3><p>移除后进入回收站，不会立即删除文件，可在回收站恢复或彻底删除。</p><footer><button id="cancel">取消</button><button id="confirm">移除</button></footer></dialog><dialog id="trashDialog"><h3 id="trashDialogTitle">彻底删除？</h3><p id="trashDialogText"></p><footer><button id="trashCancel">取消</button><button id="trashConfirm" class="danger">彻底删除</button></footer></dialog>
+<dialog id="config"><h3>模型设置</h3><p>兼容 OpenAI Chat Completions 的服务</p>
+<h4>API 地址</h4><input id="url" placeholder="https://api.example.com/v1" spellcheck="false"><p>可填写基础地址或以 /chat/completions 结尾的完整地址。</p>
+<h4>API Key</h4><input id="secret" type="password" autocomplete="off" placeholder="可选，留空沿用当前地址的会话密钥">
+<div class="remember"><input type="checkbox" id="remember">使用 macOS 钥匙串<button id="forget">清除密钥</button></div>
+<h4>模型名称<button id="getModels">获取模型列表</button></h4>
+<select id="models" hidden aria-label="可用模型"></select>
+<input id="model" placeholder="选择模型或直接输入模型 ID" spellcheck="false">
+<h4>参考上限</h4><select id="refBudget" aria-label="参考资料 token 上限">
+<option value="0">不限制（默认，携带全部自动检索与重点关注参考）</option>
+<option value="20000">约 2 万 token</option>
+<option value="40000">约 4 万 token</option>
+<option value="64000">约 6.4 万 token</option>
+<option value="128000">约 12.8 万 token</option>
+</select><p>默认不设总量上限；如需控制上下文或费用可在此限制，超限时优先保留重点关注，再保留自动检索参考。</p>
+<div class="testLine"><button id="testAPI">测试连接</button><small>有模型时会发送一条简短测试消息，可能计费。<br>未填模型时仅检查列表接口。</small></div>
+<p id="configMsg">默认仅本次会话使用。切换服务地址需要重新填写。</p>
+<footer><button id="cancelConfig">取消</button><button id="saveConfig" class="primary">保存设置</button></footer></dialog>
+<dialog id="versions"><div class="heading"><h2>版本与恢复</h2><button id="export" class="primary">导出备份</button><button id="backups">打开备份目录</button><button id="closeVersions">关闭</button></div><p>恢复会新建文件，当前文件保持不变。备份保存在本机。</p><div id="versionList"></div><p id="versionMsg"></p></dialog>
+<dialog id="enumEditor">
+<div class="heading"><h2>共享码表</h2><button id="unlink">解除绑定</button></div>
+<p id="enumTitle"></p>
+<div class="bookLine"><select id="book" aria-label="选择已有码表"></select><input id="bookName" placeholder="码表名称，如 人员状态" aria-label="码表名称"></div>
+<div id="linked"></div>
+<details id="imports"><summary>批量导入 · Excel / 码表 DDL</summary>
+<select id="source"></select>
+<textarea id="bulk" spellcheck="false" placeholder="从 Excel 复制两列（编码、中文含义），或粘贴 CREATE TABLE 和 INSERT INTO … VALUES。"></textarea>
+<div id="chooseCols" hidden><select id="ddlTable"></select><div class="bookLine"><span>编码列<select id="colcode"></select></span><span>含义列<select id="collabel"></select></span></div></div>
+<button id="applyBulk">合并到预览</button></details>
+<div class="enumRow"><small>编码</small><small>中文含义 / 备注</small><small id="total"></small></div><div id="enumList"></div>
+<button id="enumAdd">＋ 添加一行</button>
+<div id="sameWrap"><input id="same" type="checkbox"> 同时绑定其他表中尚未绑定的同名字段</div>
+<p id="enumMsg"></p><footer><button id="enumCancel">取消</button><button id="enumSave" class="primary">保存码表</button></footer></dialog>
+<dialog id="bindingPanel"><h3 id="bindingTitle"></h3><p id="bindingTarget"></p><input type="search" id="bindingSearch" autocomplete="off"><div id="bindingList"></div><p id="bindingInfo"></p><footer><button id="bindingNew">＋ 新建码表</button><button id="bindingCancel">取消</button><button class="primary" id="bindSave">保存绑定</button></footer></dialog><dialog id="ruleEditor">
+<h3 id="ruleHeading"></h3>
+<div id="ruleForm">
+<h4>口径名称</h4><input id="ruleName" placeholder="如 正常在校学生">
+<h4>同义词 <small>可选，多个名称用逗号隔开</small></h4>
+<input id="ruleAliases" placeholder="如 正常在校生">
+<h4>SQL 条件 <small>支持 AND、OR 组合，无需写 WHERE</small></h4>
+<textarea spellcheck="false" id="ruleSQL" placeholder="例如 s.status IN ('在读', '取得学籍')"></textarea>
+<h4>业务说明 <small>可选</small></h4><input id="ruleNote" placeholder="适用范围、字段含义、统计注意事项">
+<p>保存后自动启用新口径。AI 生成时会按实际表别名引用，发送前可以取消勾选。</p>
+</div><p id="ruleMsg"></p>
+<footer><button id="ruleCancel">取消</button><button class="primary" id="ruleSave">保存口径</button></footer></dialog>
+<dialog id="refPicker"><div class="heading"><h2>选择重点关注的数据表</h2><small id="refCount"></small><button id="refClose">关闭</button></div><p class="refPickerHint">选中的表作为重点关注，始终优先发送；不选择时由系统按需求自动检索本地参考。</p>
+<input id="refSearch" type="search" placeholder="搜索表名、字段或中文注释" autocomplete="off"><div id="refList"></div>
+<footer><button id="refCancel">取消</button><button id="refSave" class="primary">应用选择</button></footer></dialog><dialog id="tagEditor"><h3>文件标签</h3><p id="tagTitle"></p><div id="tagPicked" class="tags"></div>
+<div class="tagEntry"><input id="tagInput" placeholder="输入标签，如 学生、月报" autocomplete="off"><button id="tagAdd">添加</button></div>
+<div id="tagGroupWrap" hidden><input id="tagGroup" type="checkbox" checked><span id="tagGroupLabel"></span></div>
+<p id="tagMessage"></p><h4 id="tagOptionsTitle">已有标签</h4><div id="tagOptions" class="tags"></div>
+<footer><button id="tagCancel">取消</button><button class="primary" id="tagSave">保存标签</button></footer></dialog><dialog id="tableRename"><h3>修改中文名</h3><p id="renameTarget"></p><input id="renameInput" type="text" placeholder="输入中文名" autocomplete="off" spellcheck="false"><p id="renameMsg"></p><footer><button id="renameCancel">取消</button><button id="renameSave" class="primary">保存并同步 DDL</button></footer></dialog><dialog id="splitDialog"><h3>拆分数据集</h3><p id="splitInfo"></p><div id="splitDeleteWrap"><input id="splitDelete" type="checkbox" checked><span>拆分后删除原片段（删除前保留可恢复版本）</span></div><footer><button id="splitCancel">取消</button><button class="primary" id="splitConfirm">开始拆分</button></footer></dialog><dialog id="lineageEditor"><h3>设置 ETL 上下游</h3><p id="lineageTitle"></p>
+<h4>上游表（来源 / 输入，每行或逗号分隔）</h4><textarea id="lineageUp" spellcheck="false" placeholder="例如：raw.raw_student&#10;ods.ods_student"></textarea>
+<h4>下游表（结果 / 输出，每行或逗号分隔）</h4><textarea id="lineageDown" spellcheck="false" placeholder="例如：dwd.dwd_student&#10;ads.ads_student"></textarea>
+<p id="lineageHint">上游默认取 SQL 中 FROM/JOIN 自动解析的表，可增删；填写下游结果表后，本 SQL 会建立「上游 → 下游」血缘边，与其他 SQL 的同名读写表自动串联成 ETL 链路。也可在 SQL 注释中写 <code>-- @upstream: a, b</code> 与 <code>-- @downstream: c</code>（或 <code>-- 上游表：/下游表：</code>）。</p>
+<p id="lineageMsg"></p>
+<footer><button id="lineageReset">恢复自动识别</button><button id="lineageCancel">取消</button><button id="lineageSave" class="primary">保存血缘</button></footer></dialog>
+<dialog id="shelfFilters" aria-labelledby="filterTitle">
+<div class="heading"><h2 id="filterTitle">筛选片段</h2><small id="filterCount" role="status"></small></div>
+<div class="filterFields">
+<label class="wide">关键词<input id="filterQuery" type="text" placeholder="用空格分隔多个关键词" autocomplete="off"></label>
+<label>文件类型<select id="filterKind"></select></label>
+<label>归档时间<select id="filterDays"></select></label>
+<label>标签<select id="filterTag"></select></label>
+<label>关联库<select id="filterSchema"></select></label>
+<label>关联表<select id="filterTable"></select></label>
+<label>关联方式<select id="filterRole"><option value="">全部方式</option><option value="sql">引用数据集</option><option value="docs">DDL 记录</option></select></label>
+<label>SQL 定义语句<select id="filterDDL"><option value="">默认隐藏 DDL</option><option value="include">包含 DDL</option><option value="only">仅看 DDL</option></select></label>
+<label class="onlyStar"><input type="checkbox" id="filterStar">仅显示收藏</label>
+</div>
+<div class="saveFilter"><input id="pinName" type="text" aria-label="常用筛选名称" maxlength="40" placeholder="常用筛选名称，如「本周学生报表」"><button id="savePin">存为常用</button></div>
+<div class="saveNotice"><small id="filterError" role="alert"></small><button id="deletePin">移除常用筛选</button></div>
+<footer><button id="filterClear">重置条件</button><button id="cancelFilters">取消</button><button class="primary" id="applyFilters">应用筛选</button></footer>
+</dialog>
+<dialog id="teamRowDialog"><div class="heading"><h2 id="teamRowTitle"></h2><button id="teamRowClose">关闭</button></div><p id="teamRowMeta"></p><pre id="teamRowBody"></pre></dialog>
+<output hidden></output><script src="app.js"></script></body></html>

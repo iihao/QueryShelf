@@ -1,0 +1,51 @@
+.explore.tablesPage{
+ --table-ink:#146b5b;--table-tint:#e7f4ef;
+ padding:0 22px; font-variant-numeric:tabular-nums;
+}
+.tablesPage .heading{gap:12px;padding:20px 0 16px}
+.tablesPage .heading h2{margin:0;font-size:19px}
+.tablesPage .tableGuide{margin-left:auto}
+.tableFilters,.tablePager,.tableLabel{display:flex;align-items:center;gap:8px}
+.tableFilters{padding-bottom:16px}
+.tableFilters select,.tableFilters button,.tablePager button{height:32px;font-size:12px;margin:0;padding:0 9px;border-radius:8px}
+.tableFilters select{border:1px solid var(--line);max-width:34%;text-overflow:ellipsis;color:var(--ink)}
+.tableFilters select:hover,.tablePager button:not(:disabled):hover{background:var(--soft)}
+.tableFilters button{color:var(--table-ink);gap:3px}
+.tableFilters button svg{width:13px;height:13px}
+.tableFilters span,.tablePager{font-size:12px;color:var(--muted)}
+.tableFilters span{margin-left:auto}
+.tablesPage .empty{padding:14vh 0}
+.tablesPage .empty h1{font-size:18px}
+.tablesPage .tableIndex{table-layout:fixed;border-collapse:separate;border-spacing:0}
+.tablesPage .tableIndex th{top:0;background:var(--sidebar,#fafafa);border-top:1px solid var(--line);padding:10px 8px}
+.tablesPage .tableIndex :is(th,td):nth-child(n+4){text-align:center;width:6.5%;padding-inline:2px}
+.tablesPage .tableIndex th:nth-child(2){width:23%}
+.tablesPage .tableIndex th:nth-child(3){width:13%}
+.tablesPage .tableIndex th:nth-child(4){width:11%}
+.tablesPage .tableIndex td{padding:11px 8px}
+.tablesPage .tableIndex tr:hover{background:var(--sidebar,#fafafa)}
+.tablesPage .tableIndex button{margin:0;padding:0}
+.tablesPage .tableIndex button:hover{color:var(--table-ink);background:transparent}
+.tablesPage .tableIndex .tableLink{display:inline;text-align:left;line-height:1.5;word-break:break-word}
+.tableLink span{color:var(--muted)}
+.tablesPage .tableIndex .fieldHit{
+ display:block;font:12px/1.6 -apple-system,sans-serif;color:var(--table-ink);
+ margin-top:4px;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+.tablesPage .tableIndex .dictLink{display:inline-block;padding:3px 7px;border-radius:6px;color:var(--table-ink);background:var(--table-tint);font-size:12px;white-space:nowrap}
+.tableLabel{gap:4px}
+.tableLabel span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.tablesPage .tableIndex .renameBtn{flex:none;justify-content:center;width:23px;height:23px}
+.tablesPage .tableIndex .renameBtn:hover{background:var(--table-tint)}
+.tablePager{position:sticky;bottom:0;border-top:1px solid var(--line);background:var(--surface,#fff);padding:8px 0;gap:12px}
+.tablePager span{margin-right:auto}
+.tablePager button:disabled{opacity:.45;cursor:default;background:none}
+@media(max-width:1010px){
+ .explore.tablesPage{padding:0 14px}
+ .tablesPage .tableIndex :is(th,td){padding-inline:5px}
+ .tablesPage .tableIndex th:nth-child(3){width:14%}
+ .tablesPage .tableIndex th:nth-child(4){width:12%}
+ .tableFilters select{max-width:30%}
+}
+.tablesPage .tableIndex .tableDocs{color:var(--table-ink);padding:3px 7px;font-weight:500;display:inline-block}
+.tablesPage .tableIndex .tableDocs:hover{background:var(--table-tint)}

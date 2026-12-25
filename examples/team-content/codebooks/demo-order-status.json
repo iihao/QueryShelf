@@ -1,0 +1,19 @@
+{
+  "id": "demo-order-status",
+  "name": "示例 · 订单状态",
+  "source": "",
+  "items": [
+    {
+      "value": "pending",
+      "label": "待支付"
+    },
+    {
+      "value": "paid",
+      "label": "已支付"
+    },
+    {
+      "value": "cancelled",
+      "label": "已取消"
+    }
+  ]
+}

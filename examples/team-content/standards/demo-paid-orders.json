@@ -1,0 +1,10 @@
+{
+  "id": "demo-paid-orders",
+  "name": "示例 · 已支付订单",
+  "sql": "orders.status = 'paid'",
+  "aliases": [
+    "已付款订单"
+  ],
+  "note": "仅用于演示；实际口径请在团队私有仓库中维护。",
+  "enabled": true
+}

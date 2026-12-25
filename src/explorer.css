@@ -1,0 +1,48 @@
+.objects.tableTree,.explore.catalogDetail{--tree-green:#146b5b;--tree-light:#e7f4ef}
+.objects.tableTree{width:clamp(196px,21vw,288px);scroll-padding-top:54px;padding-inline:10px}
+.tableTree h4{display:flex;position:sticky;top:0;z-index:1;gap:6px;align-items:center;margin:0 0 6px;padding:12px 5px;background:var(--surface,#fff);border-bottom:1px solid var(--line)}
+.tableTree h4 small{margin:0}
+.tableTree h4 button,.treePages button,.catalogDetail [data-explorer-action]{margin-left:auto;padding:5px 6px;color:var(--tree-green);font-size:12px;font-weight:500}
+.tableTree .treeGroup{gap:5px;width:100%;height:32px;min-width:0;margin-top:4px;padding:6px;font-size:12px;font-weight:600;color:var(--secondary)}
+.tableTree .treeGroup span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tableTree .treeGroup svg{width:14px;height:14px;color:var(--muted);stroke-width:2}
+.tableTree .treeGroup[aria-expanded=true] svg{transform:rotate(90deg)}
+.tableTree .treeGroup small{margin-left:auto;font-variant-numeric:tabular-nums}
+.tableTree .treeGroup.active,.tableTree .treeGroup.active svg{color:var(--tree-green)}
+.tableTree .treeGroup.active[aria-expanded=false]{background:var(--tree-light)}
+.objects.tableTree .card{padding:8px 10px 8px 24px;margin-bottom:1px;border-radius:8px}
+.objects.tableTree .card span{font-size:13px;line-height:1.3;margin:0 0 3px}
+.objects.tableTree .card small{font-size:11.5px;line-height:1.4}
+.tableTree .card.current,.tableTree .card.current:hover{background:var(--tree-light);color:var(--tree-green)}
+.tableTree .card.current span{font-weight:600}
+.tableTree .card.current small,.tableTree .card .treeMatch{color:var(--tree-green)}
+.treePages{display:flex;align-items:center;justify-content:space-evenly}
+.treePages button{margin:0}
+.treePages button:disabled{opacity:.4;cursor:default;background:transparent}
+.catalogDetail .heading{display:flex;flex-wrap:wrap;gap:5px}
+.catalogDetail .heading h2{font-size:19px;flex:1 0 100%;white-space:normal;overflow-wrap:anywhere;user-select:text;margin-bottom:2px}
+.catalogDetail .heading .jump,.catalogDetail #clearEdge{color:var(--tree-green);background:var(--tree-light)}
+.catalogDetail .heading .jump:hover,.catalogDetail #clearEdge:hover{background:#d9ece6}
+.catalogDetail .focus{background:var(--tree-green)}
+.catalogDetail .node small,.catalogDetail .node span,.catalogDetail .focus span{max-width:100%;overflow-wrap:anywhere}
+.catalogDetail .node small{font-size:11px;font-weight:400;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.catalogDetail .node:hover{border-color:var(--tree-green)}
+.catalogDetail .wire.hot svg,.catalogDetail .wire:hover svg{background:var(--tree-green)}
+.catalogDetail .fieldHits{font-size:12px;color:var(--tree-green)}
+.catalogDetail .matchedField td:first-child{color:var(--tree-green);font-weight:600}
+.catalogDetail .enumBtn{color:var(--tree-green)}
+.catalogDetail .columns th{background:var(--sidebar,#f9f9f9)}
+.catalogDetail .columns td:first-child{font:12px/1.45 Menlo,monospace}
+.catalogDetail .dataset{font-size:13px;gap:8px}
+.catalogDetail .dataset small{font-variant-numeric:tabular-nums}
+.catalogDetail #clearEdge{overflow:hidden;white-space:normal;overflow-wrap:anywhere;text-align:left}
+@media(min-width:1280px){
+ .catalogDetail .heading h2{flex:1 0 36%;margin:0}
+}
+@media(max-width:980px){
+ .objects.tableTree{padding-inline:7px}
+ .objects.tableTree .card{padding-left:18px}
+ .catalogDetail .graph .wire{width:24px}
+ .catalogDetail .node,.catalogDetail .focus{padding:9px 5px}
+ .catalogDetail .heading button{font-size:12px;padding:6px}
+}

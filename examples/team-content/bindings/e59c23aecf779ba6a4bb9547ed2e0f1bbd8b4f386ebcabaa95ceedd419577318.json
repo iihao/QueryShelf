@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "key": "[\"demo.orders\",\"status\"]",
+  "bookId": "demo-order-status"
+}

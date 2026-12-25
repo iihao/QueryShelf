@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "demo-daily-amount",
+  "kind": "SQL",
+  "name": "示例 · 每日区域实付金额",
+  "ddl": false,
+  "time": 1766000001000,
+  "body": "SELECT o.order_date, o.region, SUM(o.amount) AS paid_amount\nFROM demo.orders o\nWHERE o.status = 'paid'\nGROUP BY o.order_date, o.region\nORDER BY o.order_date, o.region;",
+  "raw": "SELECT o.order_date, o.region, SUM(o.amount) AS paid_amount\nFROM demo.orders o\nWHERE o.status = 'paid'\nGROUP BY o.order_date, o.region\nORDER BY o.order_date, o.region;"
+}

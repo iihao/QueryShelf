@@ -1,0 +1,50 @@
+#tagEditor {
+  --tag-green: #146b5b;
+  --tag-tint: #e7f4ef;
+  --tag-red: #a43b32;
+  width: min(480px, 88vw);
+  max-height: 91vh;
+}
+#tagEditor h3 { margin-bottom: 6px }
+#tagEditor #tagTitle, #tagEditor #tagGroupLabel { max-height: 8vh; overflow: auto; overflow-wrap: anywhere }
+#tagEditor #tagMessage { min-height: 20px; overflow-wrap: anywhere }
+#tagEditor .tagError { color: var(--tag-red) }
+#tagEditor #tagPicked { max-height: 12vh; gap: 6px; padding-block: 2px }
+#tagEditor #tagPicked button, #tagEditor #tagOptions button:hover {
+  color: var(--tag-green);
+  background: var(--tag-tint);
+}
+#tagEditor #tagInput, #tagEditor #tagSearch { border: 1px solid var(--line); border-radius: 9px }
+#tagEditor #tagSearch { padding: 5px 8px; max-width: 152px; font-size: 12px; font-weight: 400 }
+#tagEditor input:focus-visible, #tagEditor button:focus-visible { outline: 1px solid var(--tag-green) }
+#tagEditor #tagGroup { accent-color: var(--tag-green) }
+#tagEditor #tagAdd { color: var(--tag-green) }
+#tagEditor #tagSave { background: var(--tag-green) }
+#tagEditor #tagSave:hover { background: #105647 }
+#tagEditor button:disabled { opacity: 0.4; cursor: default }
+#tagEditor #tagOptionsTitle { justify-content: space-between; margin: 12px 0 6px }
+#tagEditor #tagOptions { margin-block: 0 }
+#tagEditor #tagOptionsTitle[hidden], #tagEditor #tagOptions:empty { display: none }
+#tagEditor.batchTags #tagOptions { display: block; max-height: min(220px, 26vh) }
+#tagEditor .tagChoice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 5px;
+  padding-block: 5px;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+}
+#tagEditor .tagChoice span { overflow-wrap: anywhere }
+#tagEditor .tagChoice small { margin-inline-end: 8px; font-variant-numeric: tabular-nums }
+#tagEditor #tagOptions .tagChoice button { background: transparent; color: var(--muted) }
+#tagEditor #tagOptions .tagChoice [data-add-tag]:is(:hover:enabled, [aria-pressed=true]) {
+  background: var(--tag-tint);
+  color: var(--tag-green);
+}
+#tagEditor #tagPicked .tagNegative,
+#tagEditor #tagOptions .tagChoice [data-remove-tag]:is(:hover:enabled, [aria-pressed=true]) {
+  color: var(--tag-red);
+  background: #fff0ed;
+}
+#tagEditor footer { margin-top: 16px }

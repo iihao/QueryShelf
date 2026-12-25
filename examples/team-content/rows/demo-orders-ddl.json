@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "demo-orders-ddl",
+  "kind": "SQL",
+  "name": "示例 · 订单明细表",
+  "ddl": true,
+  "time": 1766000000000,
+  "body": "CREATE TABLE demo.orders (\n  order_id INT PRIMARY KEY COMMENT '订单编号',\n  region VARCHAR(32) COMMENT '区域',\n  amount DECIMAL(18,2) COMMENT '实付金额',\n  status VARCHAR(16) COMMENT '订单状态',\n  order_date DATE COMMENT '下单日期'\n);\nCOMMENT ON TABLE demo.orders IS '订单明细表';",
+  "raw": "CREATE TABLE demo.orders (\n  order_id INT PRIMARY KEY COMMENT '订单编号',\n  region VARCHAR(32) COMMENT '区域',\n  amount DECIMAL(18,2) COMMENT '实付金额',\n  status VARCHAR(16) COMMENT '订单状态',\n  order_date DATE COMMENT '下单日期'\n);\nCOMMENT ON TABLE demo.orders IS '订单明细表';"
+}

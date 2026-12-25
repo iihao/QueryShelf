@@ -1,0 +1,93 @@
+/* Chat light. Shared palette for the library, editors and document previews. */
+:root{
+  --surface:#fff; --sidebar:#f9f9f9; --preview:var(--surface);
+  --soft:#f5f5f5; --selected:#ebebeb; --divider:#d5d5d5;
+  --secondary:#333; --muted:#666; --action:#0d0d0d; --ring:#888;
+  --selection:#99999945; --shadow:#00000013; --overlay:#0004; --scrim:#0002;
+  --syntax-keyword:#91354b; --syntax-name:#334c72; --syntax-string:#285991; --syntax-number:#405374;
+  --radius-panel:14px; --radius-pill:24px; --radius-dialog:20px;
+}
+body{--ink:#171717;--line:#e8e8e8;--brass:var(--secondary);background:var(--surface);accent-color:var(--ink)}
+::selection,.codeEdit textarea::selection{background:var(--selection)}
+button:focus-visible,select:focus-visible,textarea:focus,.codeEdit textarea:focus{outline-color:var(--ring)}
+button:hover,.tags button:hover{background:var(--selected)}
+small,h5,p,select,.heading button,.tools button,.meta p,.card .listTags,.meta svg{color:var(--muted)}
+aside,.chatSide{background:var(--sidebar)}
+aside{padding-inline:10px;border-right:0}
+aside strong{height:65px;font-size:17px;letter-spacing:-.4px;gap:7px}
+.brandMark{width:39px}
+.nav,#folder,.nav.aiLaunch,.nav.on,.nav.on:hover{color:var(--ink);font-size:14px;font-weight:400;box-shadow:none;border:0;border-radius:10px}
+.nav svg,#folder svg,.nav.aiLaunch svg,.nav.on svg{color:inherit;stroke-width:1.65;width:18px;height:18px}
+.nav.aiLaunch{background:transparent;font-weight:550}
+.nav:hover,#folder:hover,.nav.aiLaunch:hover,.nav.on,.nav.on:hover{background:var(--selected)}
+.nav.on small{color:var(--muted)}
+#showChats:after,#modelSettings:before{border-color:var(--line)}
+h5{font-size:12px;letter-spacing:0;font-weight:500}
+header{height:65px;padding-inline:18px}
+header label,header label:focus-within{border-radius:var(--radius-pill);background:var(--soft);border:1px solid transparent;color:var(--secondary);padding-inline:15px;height:39px}
+header label:focus-within{background:var(--surface);border-color:var(--divider);box-shadow:0 1px 6px var(--shadow)}
+header kbd{background:none;border:0;color:var(--muted)}
+.primary,.heading button.primary{background:var(--action);color:var(--surface);border-radius:var(--radius-pill);box-shadow:none}
+.primary:hover{background:var(--secondary)}
+.primary small,.focus svg,.focus small,#studio .heading em{color:var(--surface)}
+article{background:var(--surface);padding-inline:9px}
+article h4{font-weight:550}
+.card{border:0;border-radius:12px}
+.card span{font-weight:500}
+.card:hover{background:var(--soft)}
+.card.current,.card.current:hover{background:var(--selected);box-shadow:none;border:0}
+.SQL,.JSON,.HTML,.MD,.DDL{background:var(--soft);color:var(--secondary);letter-spacing:.3px}
+.tools div,.tags button,.explore .heading .jump,#clearEdge,#studio .heading #chatHistory,#studio .heading #newChat,#roundInfo,.docPreview pre,.docPreview :not(pre)>code{background:var(--soft);color:var(--secondary)}
+.tags button,.tools div,.tools div button,.tools div span{border-radius:var(--radius-dialog)}
+pre,.docPreview,.codeEdit .hlLayer,.writing textarea,#chatDetail pre{background:var(--preview);border-color:var(--line);border-radius:var(--radius-panel)}
+.hljs-comment,.checkOk{color:var(--muted)}
+.hljs-keyword,.hljs-tag,.hljs-literal{color:var(--syntax-keyword)}
+.hljs-number,.hljs-built_in,.hljs-type{color:var(--syntax-number)}
+.graph{background:radial-gradient(var(--divider) .7px,transparent .8px) 0 0/14px 14px,var(--sidebar)}
+.node{border-color:var(--line)}
+dialog{border-radius:var(--radius-dialog);box-shadow:0 12px 56px var(--scrim)}
+dialog::backdrop{background:var(--overlay)}
+.workspace #request{border-radius:var(--radius-dialog);border:1px solid var(--line);box-shadow:0 2px 8px var(--shadow);background:var(--surface);padding:15px}
+.workspace #request:focus{outline:none;border-color:var(--ring)}
+
+.docPreview blockquote,.docPreview th{background:var(--soft)}
+.docPreview blockquote{border-left-color:var(--divider);color:var(--secondary)}
+.docPreview :is(th,td,hr,pre){border-color:var(--line)}
+.docPreview .mdImage{border-color:var(--divider)}
+
+/* In-panel history view: one modal, two views (write / history) */
+.studioTabs{display:flex;align-items:center;gap:2px;background:var(--soft);padding:3px;border-radius:var(--radius-pill)}
+.studioTabs .studioTab{padding:5px 12px;border-radius:var(--radius-pill);font-size:12px;white-space:nowrap}
+#studio .studioTabs #chatHistory,#studio .studioTabs #writeTab{background:transparent;color:var(--muted);box-shadow:none}
+#studio .studioTabs #chatHistory:hover,#studio .studioTabs #writeTab:hover{background:transparent;color:var(--ink)}
+#studio:not([data-view="history"]) .studioTabs #writeTab,#studio[data-view="history"] .studioTabs #chatHistory{background:var(--surface);color:var(--ink);box-shadow:0 1px 4px var(--shadow)}
+#studio:not([data-view="history"]) #chatView{display:none}
+#studio[data-view="history"] .workspace{display:none}
+#studio[data-view="history"] #newChat,#studio[data-view="history"] #setup{display:none}
+#chatView{flex:1;min-height:0;overflow:hidden;background:var(--surface)}
+.chatCountRow{display:flex;align-items:baseline;justify-content:space-between;flex:none;margin:0 2px 8px;font-size:12px;color:var(--muted)}
+#chatCount{font-size:12px;color:var(--muted)}
+
+/* Reference table picker */
+.workspace h4 #addRef{margin-left:auto}
+.workspace h4 #toggleAll{margin-left:0}
+#refPicker{width:min(580px,88vw);max-height:84vh}
+#refPicker[open]{display:flex;flex-direction:column}
+#refPicker .heading h2{font-size:17px;margin-right:auto}
+#refCount{margin-right:8px}
+#refSearch{width:100%;margin:12px 0 8px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--soft);color:var(--ink);font-size:13px}
+#refList{overflow:auto;max-height:48vh;min-height:140px;border:1px solid var(--line);border-radius:10px;padding:4px}
+.refItem{display:flex;align-items:center;gap:10px;flex:none;max-width:none;min-width:0;height:auto;padding:9px 8px;margin:0;background:none;border-radius:8px;color:var(--ink);font-size:13px;cursor:pointer}
+.refItem:hover{background:var(--soft)}
+.refItem input{flex:none;margin:0;accent-color:var(--ink)}
+.refItem>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.refItem>span small{display:inline;margin-left:8px;color:var(--muted);font-weight:400}
+.refItem>small{flex:none;color:var(--muted);font-size:12px}
+.refItem.auto{opacity:.65}
+#cacheStatus{flex:none;font-size:11px;color:var(--muted);padding-bottom:6px}
+#references{min-height:90px}
+.context{overflow-y:auto}
+.context h4:has(#match){flex:none;gap:4px;font-size:13px}
+#match{white-space:nowrap}
+#references .previewMatch{color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+@media(max-width:980px){.workspace .context{padding-inline:12px}.workspace h4 #toggleAll,.workspace h4 #addRef{font-size:11px;padding:3px}}
