@@ -2,6 +2,12 @@
 
 本地优先的 SQL 与数据管理工具。macOS 使用 Swift/WKWebView 原生外壳（Apple Silicon）；Windows 使用 Electron 外壳，复用同一套 Web 界面与本地数据格式。运行安装包不需要 Node.js，源码构建见下方。
 
+## 在 Windows 上运行本地工程
+
+- 已构建：双击 `dist\electron\win-unpacked\QueryShelf.exe` 即可运行，需保留同目录下的其他文件。要安装到电脑或复制到其他电脑，请使用 `dist\electron\QueryShelf-4.10.2-Windows-x64-Setup.exe`。
+- 源码开发：在项目根目录用 Node.js 22.12+ 执行 `npm ci`，然后执行 `npm start`。日常启动只需 `npm start`。第一次启动可能需要下载 Electron。
+- Windows 下使用 Ctrl+V 归档、Ctrl+F 搜索、Ctrl+S 保存编辑、Alt+← 返回。资料保存在 `%APPDATA%\QueryShelf\`，应用左下角「打开本地目录」可查看。
+
 ## 下载安装包
 
 - **macOS（Apple Silicon）**：[QueryShelf-4.11.0-macOS-arm64.dmg](https://github.com/iihao/QueryShelf/releases/download/v4.11.0/QueryShelf-4.11.0-macOS-arm64.dmg)

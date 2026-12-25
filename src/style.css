@@ -131,3 +131,5 @@ aside nav{mask-image:linear-gradient(black calc(100% - 20px),transparent);paddin
 .lineageBox p{font-size:12px;line-height:1.65;color:var(--ink);margin:0 0 8px;user-select:text;overflow-wrap:anywhere}
 .lineageBox .tags button{font-size:12px}
 .lineageBox .muted{color:var(--muted,#829098)}
+
+#config .remember label{flex:none;max-width:none;height:auto;background:none;border-radius:0;padding:0;color:inherit;font-size:inherit;cursor:pointer}

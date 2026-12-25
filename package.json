@@ -11,6 +11,8 @@
   },
   "type": "module",
   "scripts": {
+    "start": "node scripts/start-desktop.mjs",
+    "test:desktop": "node scripts/start-desktop.mjs --smoke",
     "test": "node check.js && node --test tests/*.test.js",
     "desktop:build": "node scripts/build-desktop.mjs",
     "dist:mac": "bash scripts/package-macos.sh && node scripts/checksum.mjs",

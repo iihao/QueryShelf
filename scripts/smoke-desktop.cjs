@@ -1,0 +1,96 @@
+// Electron entry point for npm run test:desktop only. Never packaged in the app.
+const {app,clipboard,ClipboardItem,dialog}=require('electron')
+const assert=require('node:assert/strict')
+const {once}=require('node:events')
+const {setTimeout:delay}=require('node:timers/promises')
+const fs=require('node:fs')
+const path=require('node:path')
+const os=require('node:os')
+const profile=process.env.QUERYSHELF_USER_DATA
+assert.ok(profile&&path.dirname(profile)===path.resolve(os.tmpdir())&&path.basename(profile).startsWith('QueryShelf-test-'))
+
+const fail=error=>{console.error(error);app.exit(1)}
+setTimeout(()=>fail('等待桌面窗口超时'),30000).unref()
+app.once('browser-window-created',(_event,win)=>{
+  win.hide()
+  run(win).catch(fail)
+})
+require('../desktop/main.cjs')
+
+async function run(win){
+  const web=win.webContents
+  web.on('preload-error',(_e,_path,error)=>fail(error))
+  web.on('console-message',event=>{if(event.level==='error')console.error(event.message)})
+  const evaluate=js=>web.executeJavaScript(js)
+  const click=selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`)
+  async function until(expression){
+    for(let i=0;i<100;i++){
+      if(await evaluate(`Boolean(${expression})`))return
+      await delay(50)
+    }
+    throw Error('未能等待到 '+expression+'：'+await evaluate('document.body.innerText.slice(0,500)'))
+  }
+  await once(web,'did-finish-load')
+  await until(`document.querySelector('#demo')`)
+  assert.equal(await evaluate('typeof require'),'undefined')
+  assert.equal(await evaluate('typeof window.queryShelf.send'),'function')
+  assert.equal(await evaluate(`document.querySelector('header kbd').textContent`),'Ctrl+F')
+  await click('#demo')
+  await until(`document.querySelector('#sqlCode')?.innerText.includes('daily_revenue')`)
+  await click('#star')
+  await until(`document.querySelector('#star.gold')`)
+  await evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'f',ctrlKey:true,bubbles:true}))`)
+  assert.equal(await evaluate('document.activeElement.id'),'search')
+  const search=term=>evaluate(`document.querySelector('#search').value=${JSON.stringify(term)};document.querySelector('#search').dispatchEvent(new Event('input'))`)
+  await search('no_match_987')
+  await until(`!document.querySelector('.shelfRow')`)
+  await search('daily_revenue')
+  await until(`document.querySelector('.shelfRow')`)
+  const reloaded=once(web,'did-finish-load')
+  web.reload()
+  await reloaded
+  await until(`document.querySelector('#star.gold')`)
+  await click('#delete');await click('#confirm')
+  await until(`document.querySelector('#demo')`)
+  await click('[data-filter="回收站"]')
+  await until(`document.querySelector('[data-trash-action="restore"]')`)
+  await click('[data-trash-action="restore"]')
+  await until(`document.querySelector('#sqlCode')`)
+  // Exercise the actual ClipboardItem decoding without touching the OS clipboard.
+  assert.equal(typeof clipboard.read,'function')
+  let copied=''
+  const items=[new ClipboardItem({'text/plain':'中文表格','text/html':'<table><tr><th>姓名</th><th>城市</th></tr><tr><td>小林</td><td>香港</td></tr></table>'})]
+  Object.defineProperty(clipboard,'read',{value:async()=>items})
+  Object.defineProperty(clipboard,'writeText',{value:async text=>{copied=text}})
+  await click('#paste')
+  await until(`document.querySelector('.mdPreview table')?.innerText.includes('香港')`)
+  await click('#copy')
+  await until(`document.querySelector('output')?.textContent==='已复制'`)
+  assert.match(copied,/小林/)
+  await click('#delete');await click('#confirm')
+  await until(`document.querySelector('#sqlCode')?.innerText.includes('daily_revenue')`)
+  items[0]=new ClipboardItem({'text/plain':'-- 中文备注\nselect 12 as plain_text;'})
+  await click('#paste')
+  await until(`document.querySelector('#sqlCode')?.innerText.includes('中文备注')`)
+  await click('#delete');await click('#confirm')
+  await until(`document.querySelector('#sqlCode')?.innerText.includes('daily_revenue')`)
+  const imported=path.join(profile,'测试文档.json')
+  fs.writeFileSync(imported,'{"name":"from_file"}')
+  dialog.showOpenDialog=async()=>({canceled:false,filePaths:[imported]})
+  await click('#upload')
+  await until(`document.querySelector('.detail pre')?.innerText.includes('from_file')`)
+  await click('#delete');await click('#confirm')
+  await until(`document.querySelector('#sqlCode')?.innerText.includes('daily_revenue')`)
+  await click('#modelSettings')
+  await until(`document.querySelector('#config').open`)
+  assert.match(await evaluate(`document.querySelector('.remember').innerText`),/Windows/)
+  await click('#cancelConfig')
+  await click('#edit')
+  await until(`document.querySelector('#editArea')`)
+  const edit=sql=>evaluate(`document.querySelector('#editArea').value=${JSON.stringify(sql)};document.querySelector('#editArea').dispatchEvent(new Event('input'))`)
+  await edit('select 1 as shortcut_saved;')
+  await evaluate(`document.querySelector('#editArea').dispatchEvent(new KeyboardEvent('keydown',{key:'s',ctrlKey:true,bubbles:true}))`)
+  await until(`document.querySelector('#editStatus')?.textContent==='已自动保存'`)
+  await edit('select 1 as windows_saved;')
+  win.close()
+}
