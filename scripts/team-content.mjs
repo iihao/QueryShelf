@@ -16,7 +16,9 @@ const flag=(name)=>args.includes(name)
 const value=(name,fallback='')=>{const i=args.indexOf(name);return i>=0&&i+1<args.length?args[i+1]:fallback}
 const kinds=new Set(['SQL','MD','HTML','JSON'])
 const safeID=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(value)
-const defaultLibrary=path.join(os.homedir(),'Library','Application Support','QueryShelf','Library')
+const defaultLibrary=process.platform==='win32'
+ ? path.join(process.env.QUERYSHELF_USER_DATA||path.join(process.env.APPDATA||path.join(os.homedir(),'AppData','Roaming'),'QueryShelf'),'Library')
+ : path.join(os.homedir(),'Library','Application Support','QueryShelf','Library')
 const sha=x=>crypto.createHash('sha256').update(x).digest('hex')
 
 async function exists(file){try{await fs.access(file);return true}catch{return false}}

@@ -28,7 +28,7 @@ export function createTeam({$,send,esc,toast,icon,onChange}){
     (error?'<p class="teamAlert">'+esc(error)+'</p>':'')+
     '<div class="teamStart"><h3>第一次使用</h3><ol>'+
     '<li>在另一台电脑或 GitHub 创建 <strong>私有</strong> 内容仓库，邀请五名成员。</li>'+
-    '<li>在本机克隆该私有仓库，例如：<code>git clone &lt;私有仓库地址&gt; ~/Library/Application\\ Support/QueryShelf/Team</code></li>'+
+    '<li>在本机克隆该私有仓库，例如：<code>git clone &lt;私有仓库地址&gt; QueryShelf-Team</code></li>'+
     '<li>点击上方的「选择团队内容仓库」，选中包含 <code>queryshelf.team.json</code> 的目录。</li>'+
     '</ol><p>公开外壳仓库不保存团队 DDL、口径、码表或血缘。个人资料库、AI 聊天与密钥也不会被上传。</p></div>'+
     '</div>'
@@ -38,7 +38,7 @@ export function createTeam({$,send,esc,toast,icon,onChange}){
   const rows=payload.rows.slice().sort((a,b)=>(b.time||0)-(a.time||0))
   const limited=rows.slice(0,200)
   const rowList=limited.map(r=>'<button class="teamRowLink" data-teamrow="'+esc(r.id)+'"><b class="'+esc(r.kind)+'">'+esc(r.kind)+'</b><span>'+esc(r.name)+'</span><small>'+(r.ddl?'DDL':'')+' '+(r.team?'团队':'')+'</small></button>').join('')||'<p class="teamMuted">此团队仓库还没有共享资料。可在个人片段详情点击「发布到团队」，或使用团队内容脚本导入。</p>'
-  return '<div class="explore teamPage"><div class="heading"><h2>'+esc(m.teamName||'团队知识库')+'</h2><button data-team="choose">更换仓库</button><button data-team="open">'+icon('folder-open')+'在 Finder 显示</button><button class="primary" data-team="sync"'+(busy?' disabled':'')+'>'+icon('history')+(busy?'同步中…':'立即同步')+'</button></div>'+
+  return '<div class="explore teamPage"><div class="heading"><h2>'+esc(m.teamName||'团队知识库')+'</h2><button data-team="choose">更换仓库</button><button data-team="open">'+icon('folder-open')+'打开文件夹</button><button class="primary" data-team="sync"'+(busy?' disabled':'')+'>'+icon('history')+(busy?'同步中…':'立即同步')+'</button></div>'+
    '<p class="teamLead"><strong>本地优先：</strong>数据以本机完整副本为准。同步只交换 Git 增量，不会阻塞查看、搜索或 AI 引用；断网时仍可正常工作。</p>'+
    '<div class="teamPath"><span>'+esc(payload.path||'')+'</span><span class="teamChips">'+stateInfo()+'</span></div>'+
    (error?'<p class="teamAlert">'+esc(error)+'</p>':'')+

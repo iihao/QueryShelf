@@ -3,6 +3,8 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
+const { Readable } = require('node:stream')
+const { createInterface } = require('node:readline')
 const { spawn, spawnSync } = require('node:child_process')
 const { SYSTEM_PROMPT } = require('./prompts.cjs')
 
@@ -53,11 +55,15 @@ function writeJSON(file, value, pretty = false) {
 
 function safeName(name) {
   const cleaned = String(name || '').replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/[. ]+$/g, '')
-  return (cleaned || 'item').slice(0, 45)
+  const stem = [...cleaned.replace(/^\.+/, '')].slice(0, 45).join('') || 'item'
+  return reservedName.test(stem) ? '_' + stem : stem
 }
 
+const reservedName = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i
+
 function validWindowsName(name) {
-  return typeof name === 'string' && name.length > 0 && name === path.basename(name)
+  return typeof name === 'string' && name.length > 0 && name.length <= 255 && name === path.basename(name)
+    && !reservedName.test(name) && !name.startsWith('.')
     && !/[<>:"/\\|?*\x00-\x1f]/.test(name) && !/[. ]$/.test(name)
 }
 
@@ -73,8 +79,7 @@ function endpoint(raw) {
     throw new Error('请使用 HTTPS 地址或本机 HTTP 地址')
   }
   if (url.username || url.password) throw new Error('请勿在 API 地址中填写密钥或用户信息')
-  url.search = ''
-  url.hash = ''
+  if (url.search || url.hash) throw new Error('请勿在 API 地址中填写参数或片段')
   let pathname = url.pathname.replace(/\/+$/g, '')
   if (!pathname) pathname = '/v1'
   if (!pathname.endsWith('/chat/completions')) pathname += '/chat/completions'
@@ -100,7 +105,55 @@ function stripAnswer(text) {
       answer = answer.slice(0, start) + answer.slice(end + close.length)
     }
   }
+  // Do not preview a partial model-internal tag split across network chunks.
+  const i = answer.lastIndexOf('<')
+  if (i >= 0 && ['<think>', '<thinking>', '<analysis>', '<reasoning>'].some(tag => tag.startsWith(answer.slice(i).toLowerCase()))) {
+    answer = answer.slice(0, i)
+  }
   return answer.trim()
+}
+
+function finished(choice) {
+  if (choice?.finish_reason === 'length') throw new Error('输出达到模型长度限制，未覆盖原草稿。')
+  if (choice?.finish_reason === 'content_filter') throw new Error('模型未返回完整 SQL。')
+  return !!choice?.finish_reason
+}
+
+async function readAnswer(response, emit) {
+  // Some compatible services return one JSON message even when a stream is requested.
+  if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+    const choice = (await response.json())?.choices?.[0]
+    finished(choice)
+    return stripAnswer(choice?.message?.content)
+  }
+  const input = Readable.fromWeb(response.body)
+  const lines = createInterface({ input, crlfDelay: Infinity })
+  let content = '', complete = false, last = 0
+  try {
+    for await (const line of lines) {
+      if (!line.startsWith('data:')) continue
+      const data = line.slice(5).trim()
+      if (!data) continue
+      if (data === '[DONE]') { complete = true; break }
+      const chunk = JSON.parse(data)
+      if (chunk.error) throw new Error('流式响应异常，请关闭流式输出后重试。')
+      const choice = chunk.choices?.[0]
+      if (finished(choice)) complete = true
+      const part = (choice?.delta ?? choice?.message)?.content
+      if (typeof part !== 'string') continue
+      content += part
+      if (Date.now() - last >= 90) {
+        last = Date.now()
+        const preview = stripAnswer(content)
+        if (preview) emit('preview', preview)
+      }
+    }
+  } finally {
+    lines.close()
+    input.destroy()
+  }
+  if (!complete) throw new Error('流式连接中断，原草稿已保留。')
+  return stripAnswer(content)
 }
 
 function execFileP(file, args, options = {}) {
@@ -170,6 +223,9 @@ class Host {
   }
 
   filePath(row) {
+    if (!['SQL', 'MD', 'HTML', 'JSON'].includes(row?.kind) || !validWindowsName(row.file) || !row.file.endsWith('.' + row.kind.toLowerCase())) {
+      throw new Error('文件名或类型不适用于 Windows，未操作该文件。')
+    }
     return path.join(this.root, row.ddl === true ? 'Dictionary' : row.kind, row.file)
   }
 
@@ -179,7 +235,7 @@ class Host {
   }
 
   commitTrash(next) {
-    writeJSON(this.trashIndex, next)
+    writeJSON(this.trashIndex, { version: 1, rows: next })
     this.trash = next
   }
 
@@ -247,8 +303,19 @@ class Host {
     ensureDir(this.sessionsDir)
     ensureDir(this.backupsDir)
     ensureDir(this.versionsDir)
-    this.records = readJSON(this.indexPath, {}) || {}
-    this.trash = readJSON(this.trashIndex, {}) || {}
+    this.records = readJSON(this.indexPath, {})
+    const trash = readJSON(this.trashIndex, {})
+    // Also accept early Windows releases that saved the ID map directly.
+    this.trash = trash?.version === 1 ? trash.rows : trash
+    if (!isObject(this.records) || !isObject(this.trash)) throw new Error('资料库或回收站索引格式无效。')
+    for (const [id, row] of Object.entries(this.records)) {
+      if (row?.id !== id || typeof row.body !== 'string') throw new Error('资料库索引异常，已停止写入。')
+      this.filePath(row)
+    }
+    for (const [id, row] of Object.entries(this.trash)) {
+      if (row?.id !== id || Object.hasOwn(this.records, id)) throw new Error('回收站与资料库冲突，已停止写入。')
+      this.filePath(row)
+    }
     this.enums = readJSON(path.join(this.root, '.field-enums.json'), {}) || {}
     this.rules = readJSON(path.join(this.root, '.standards.json'), []) || []
     this.feedback = readJSON(path.join(this.root, '.retrieval-feedback.json'), { version: 1, tables: {}, terms: {} })
@@ -276,7 +343,7 @@ class Host {
   keyFor(url, supplied) {
     if (typeof supplied === 'string' && supplied) return supplied
     if (this.sessionKey && this.sessionURL === url) return this.sessionKey
-    if (this.settings.remember && this.settings.apiKeyEnc && this.encryption) {
+    if (this.settings.apiURL === url && this.settings.remember && this.settings.apiKeyEnc && this.encryption) {
       try { return this.encryption.decryptString(this.settings.apiKeyEnc) } catch {}
     }
     return ''
@@ -287,27 +354,18 @@ class Host {
     const model = String(d.model || '').trim()
     if (!model) throw new Error('请输入模型名称')
     const refBudget = Math.max(0, Math.min(1000000, Number(d.refBudget) || 0))
-    let key = typeof d.key === 'string' ? d.key : ''
-    if (d.forget === true) {
-      delete this.settings.apiKeyEnc
-      key = ''
-      this.sessionKey = ''
-      this.sessionURL = ''
-    } else if (key) {
-      if (d.remember === true) {
-        if (!this.encryption || !this.encryption.isEncryptionAvailable()) {
-          throw new Error('系统凭据加密不可用，请取消勾选「记住密钥」后重试。')
-        }
-        this.settings.apiKeyEnc = this.encryption.encryptString(key)
-      }
-      this.sessionKey = key
-      this.sessionURL = url
+    const key = d.forget ? '' : this.keyFor(url, d.key)
+    const next = { ...this.settings, apiURL: url, apiModel: model, refBudget, remember: !!key && d.remember === true }
+    // Persist only an explicitly remembered key for this exact endpoint.
+    delete next.apiKeyEnc
+    if (next.remember) {
+      if (!this.encryption?.isEncryptionAvailable()) throw new Error('Windows 加密不可用，请取消勾选后重试。')
+      next.apiKeyEnc = this.encryption.encryptString(key)
     }
-    this.settings.apiURL = url
-    this.settings.apiModel = model
-    this.settings.remember = d.remember === true && d.forget !== true
-    this.settings.refBudget = refBudget
-    this.saveSettings()
+    writeJSON(this.settingsPath, next, true)
+    this.settings = next
+    this.sessionKey = key
+    this.sessionURL = url
     this.emit('configured', this.publicSettings())
   }
 
@@ -395,19 +453,19 @@ class Host {
       const url = endpoint(d.url || this.settings.apiURL)
       const model = String(d.model || this.settings.apiModel || '')
       const key = this.keyFor(url, '')
-      if (!model) throw new Error('请先配置模型')
-      if (!key) throw new Error('没有可用的 API 密钥，请在模型设置中填写后重试。')
+      if (!model || model !== this.settings.apiModel || url !== this.settings.apiURL) throw new Error('请先保存 API 地址和模型设置')
+      const stream = d.stream === true
       emitGeneration('phase', 'sent')
       const timer = setTimeout(() => controller.abort(), 180000)
       let response
       try {
         response = await fetch(url, {
           method: 'POST',
-          headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+          headers: { Accept: stream ? 'text/event-stream, application/json' : 'application/json', 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
           body: JSON.stringify({
             model,
             messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: d.prompt }],
-            stream: false,
+            stream,
           }),
           redirect: 'error', signal: controller.signal,
         })
@@ -419,11 +477,10 @@ class Host {
           throw new Error(`HTTP ${response.status} · ${hint}`)
         }
         emitGeneration('phase', 'connected')
-        const json = await response.json()
-        const content = json?.choices?.[0]?.message?.content
-        if (typeof content !== 'string' || !content.trim()) throw new Error('未收到 SQL 正文，原草稿已保留。')
-        if (json?.choices?.[0]?.finish_reason === 'length') throw new Error('输出达到模型长度限制，未覆盖原草稿。')
-        emitGeneration('generated', stripAnswer(content))
+        const sql = await readAnswer(response, emitGeneration)
+        controller.signal.throwIfAborted()
+        if (!sql) throw new Error('未收到 SQL 正文，原草稿已保留。')
+        emitGeneration('generated', sql)
       } finally {
         clearTimeout(timer)
       }
@@ -438,7 +495,10 @@ class Host {
   async exportBackup() {
     const result = await this.dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: '选择备份位置', buttonLabel: '导出备份' })
     if (result.canceled || !result.filePaths || !result.filePaths[0]) return
-    const target = path.join(result.filePaths[0], `QueryShelf-${Math.floor(Date.now() / 1000)}-${crypto.randomBytes(3).toString('hex')}`)
+    const folder = fs.realpathSync(result.filePaths[0])
+    const rel = path.relative(fs.realpathSync(this.dataDir), folder)
+    if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) throw new Error('请选择 QueryShelf 数据目录之外的备份位置')
+    const target = path.join(folder, `QueryShelf-${Math.floor(Date.now() / 1000)}-${crypto.randomBytes(3).toString('hex')}`)
     fs.mkdirSync(target, { recursive: true })
     const sums = {}
     for (const name of ['Library', 'Drafts', 'Backups']) {
@@ -666,7 +726,7 @@ class Host {
     this.readTeamManifest(repo)
     const id = String(d.id || '')
     const old = this.records[id]
-    if (!old) throw new Error('找不到当前个人片段')
+    if (!old || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(id) || !validWindowsName(id + '.json')) throw new Error('找不到当前个人片段')
     const clean = await this.gitAsync(['status', '--porcelain=v1', '--untracked-files=normal'], repo, 20000)
     if (clean.status !== 0 || String(clean.stdout || '').trim()) throw new Error('团队仓库有未提交修改，请先同步或处理仓库后再发布。')
     const rowsDir = path.join(repo, 'rows')
@@ -759,14 +819,19 @@ class Host {
         case 'stop':
           if (this.generateAbort) this.generateAbort.abort()
           break
-        case 'paste':
-          this.emit('paste', {
-            text: this.clipboard.readText ? this.clipboard.readText() : '',
-            html: this.clipboard.readHTML ? this.clipboard.readHTML() : '',
-          })
+        case 'paste': {
+          // Electron 45 exposes asynchronous ClipboardItems, not readHTML().
+          const items = await this.clipboard.read()
+          const content = async type => {
+            const item = items.find(entry => entry.types.includes(type))
+            return item ? (await item.getType(type)).text() : ''
+          }
+          const [text, html] = await Promise.all([content('text/plain'), content('text/html')])
+          this.emit('paste', { text, html })
           break
+        }
         case 'copy':
-          if (this.clipboard.writeText) this.clipboard.writeText(d.text || '')
+          await this.clipboard.writeText(d.text || '')
           this.emit('info', '已复制')
           break
         case 'folder':
@@ -832,8 +897,8 @@ class Host {
           break
         case 'teamSync': {
           const result = await this.teamSync()
-          this.emit('teamSyncResult', result)
           this.emitTeamLoaded()
+          this.emit('teamSyncResult', result)
           break
         }
         case 'teamReload':
@@ -861,7 +926,7 @@ class Host {
       this.emit('error', '保存内容格式无效，未保存')
       return
     }
-    const next = this.records
+    const next = { ...this.records }
     const uid = crypto.randomUUID()
     const safe = safeName(row.name)
     const created = { ...row, id: uid, file: `${safe}-${uid.slice(0, 8)}.${row.kind.toLowerCase()}`, time: row.time || now() }
@@ -870,13 +935,13 @@ class Host {
     if (!Array.isArray(created.tips)) created.tips = []
     const target = this.filePath(created)
     ensureDir(path.dirname(target))
+    this.keep(created, '归档')
+    fs.writeFileSync(target, created.body, { encoding: 'utf8', flag: 'wx' })
     try {
-      this.keep(created, '归档')
-      fs.writeFileSync(target, created.body, { encoding: 'utf8', flag: 'wx' })
       next[uid] = created
       this.commitRecords(next)
     } catch (error) {
-      try { if (!Object.prototype.hasOwnProperty.call(this.records, uid)) fs.unlinkSync(target) } catch {}
+      try { fs.unlinkSync(target) } catch {}
       throw error
     }
     this.emit('saved', created)
@@ -891,7 +956,7 @@ class Host {
     const kind = old.kind
     const name = String(incoming.name || '')
     const filename = String(incoming.file || '')
-    if (!name || !validWindowsName(filename) || !filename.endsWith('.' + kind.toLowerCase()) || filename.length > 255) {
+    if (!name || !validWindowsName(filename) || !filename.endsWith('.' + kind.toLowerCase())) {
       this.emit('editError', '文件名无效或过长')
       return
     }
@@ -914,17 +979,19 @@ class Host {
     }
     this.keep(old, '修改前')
     ensureDir(path.dirname(dst))
+    this.keep(row, '编辑版本')
+    fs.writeFileSync(dst, incoming.body, { encoding: 'utf8', flag: src === dst ? 'w' : 'wx' })
     try {
-      this.keep(row, '编辑版本')
-      fs.writeFileSync(dst, incoming.body, 'utf8')
-      if (src !== dst) fs.unlinkSync(src)
-      this.records[id] = row
-      this.commitRecords(this.records)
+      this.commitRecords({ ...this.records, [id]: row })
     } catch (error) {
-      try { if (fs.existsSync(dst) && dst !== src) fs.unlinkSync(dst) } catch {}
+      if (src === dst) fs.writeFileSync(src, prior)
+      else fs.unlinkSync(dst)
       throw error
     }
     this.emit('edited', row)
+    if (src !== dst) {
+      try { fs.unlinkSync(src) } catch { this.emit('info', '新文件已保存，旧文件未能移除，请检查目录。') }
+    }
   }
 
   tags(d) {
@@ -950,6 +1017,22 @@ class Host {
     this.emit('tagged', { rows: updated })
   }
 
+  moveTrashFile(src, dst, trash, records) {
+    const previous = this.trash
+    fs.renameSync(src, dst)
+    try {
+      this.commitTrash(trash)
+      this.commitRecords(records)
+    } catch (error) {
+      try { fs.renameSync(dst, src) } finally {
+        if (this.trash !== previous) this.commitTrash(previous)
+      }
+      throw error
+    }
+    this.emit('trash', Object.values(this.trash))
+    this.emit('changed', Object.values(this.records))
+  }
+
   deleteToTrash(id) {
     const row = this.records[id]
     if (!row) return
@@ -959,20 +1042,11 @@ class Host {
     const dest = path.join(this.trashDir, sha256(id))
     if (fs.existsSync(dest) || this.trash[id]) throw new Error('回收站中已存在同一条目')
     this.keep(row, '删除前')
-    fs.renameSync(src, dest)
     const trashed = { ...row, trashedAt: now() }
     const nextTrash = { ...this.trash, [id]: trashed }
     const nextRecords = { ...this.records }
     delete nextRecords[id]
-    try {
-      this.commitTrash(nextTrash)
-      this.commitRecords(nextRecords)
-    } catch (error) {
-      try { if (fs.existsSync(dest)) fs.renameSync(dest, src) } catch {}
-      throw error
-    }
-    this.emit('trash', Object.values(this.trash))
-    this.emit('changed', Object.values(this.records))
+    this.moveTrashFile(src, dest, nextTrash, nextRecords)
   }
 
   restoreFromTrash(id) {
@@ -984,16 +1058,11 @@ class Host {
     if (fs.existsSync(dst)) throw new Error('资料库原位置已有同名文件，请先处理后再恢复')
     if (fs.readFileSync(src, 'utf8') !== row.body) throw new Error('回收站文件内容异常，未恢复')
     ensureDir(path.dirname(dst))
-    fs.renameSync(src, dst)
     const restored = { ...row }
     delete restored.trashedAt
     const nextTrash = { ...this.trash }
     delete nextTrash[id]
-    this.commitTrash(nextTrash)
-    this.records = { ...this.records, [id]: restored }
-    this.commitRecords(this.records)
-    this.emit('trash', Object.values(this.trash))
-    this.emit('changed', Object.values(this.records))
+    this.moveTrashFile(src, dst, nextTrash, { ...this.records, [id]: restored })
     this.emit('restoredTrash', id)
   }
 
@@ -1003,8 +1072,7 @@ class Host {
     const src = path.join(this.trashDir, sha256(id))
     if (fs.existsSync(src)) {
       this.keep(row, '彻底删除前')
-      if (this.shell.trashItem) await this.shell.trashItem(src).catch(() => fs.rmSync(src, { force: true }))
-      else fs.rmSync(src, { force: true })
+      await this.shell.trashItem(src)
     }
     const next = { ...this.trash }
     delete next[id]
@@ -1014,26 +1082,24 @@ class Host {
 
   async emptyTrash() {
     const next = { ...this.trash }
-    let removed = 0
     for (const id of Object.keys(next)) {
       const src = path.join(this.trashDir, sha256(id))
       try {
         if (fs.existsSync(src)) {
           this.keep(next[id], '彻底删除前')
-          if (this.shell.trashItem) await this.shell.trashItem(src)
-          else fs.rmSync(src, { force: true })
+          await this.shell.trashItem(src)
         }
         delete next[id]
-        removed++
       } catch {}
     }
     this.commitTrash(next)
     this.emit('trash', Object.values(this.trash))
+    if (Object.keys(next).length) throw new Error('部分文件无法移入 Windows 回收站，仍保留在应用回收站中。')
   }
 
   saveDraft(d) {
     const value = d && d.value
-    if (!value || typeof value.id !== 'string' || !Array.isArray(value.turns) || typeof value.sql !== 'string' || typeof value.request !== 'string') {
+    if (!value || typeof value.id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value.id) || !Array.isArray(value.turns) || typeof value.sql !== 'string' || typeof value.request !== 'string') {
       throw new Error('会话格式不完整，已停止保存')
     }
     ensureDir(this.sessionsDir)

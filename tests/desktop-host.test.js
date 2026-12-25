@@ -16,7 +16,7 @@ function fixture(dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'queryshelf-deskto
   dataDir,emit:(kind,data)=>events.push([kind,data]),
   dialog:{showOpenDialog:async()=>({canceled:true,filePaths:[]})},
   shell:{openPath:async()=>'',showItemInFolder:()=>{},trashItem:async()=>{}},
-  clipboard:{readText:()=>'',readHTML:()=>'',writeText:()=>{}},
+  clipboard:{read:async()=>[],writeText:async()=>{}},
   encryption:{isEncryptionAvailable:()=>false,encryptString:x=>x,decryptString:x=>x},
  })
  return {dataDir,events,host}
@@ -139,4 +139,83 @@ test('desktop host configures a model and handles probe and generation events',a
  assert.ok(requests.every(r=>r.auth==='Bearer secret'))
  await new Promise(resolve=>server.close(resolve))
  fs.rmSync(dataDir,{recursive:true,force:true})
+})
+
+test('Windows filenames, failed writes and a rejected recycle request preserve the original document',async t=>{
+ const {dataDir,host,events}=fixture()
+ t.after(()=>fs.rmSync(dataDir,{recursive:true,force:true}))
+ await host.handle({op:'load'})
+ await host.handle({op:'save',row:{kind:'SQL',name:'NUL.report',body:'select 1;'}})
+ const row=events.findLast(([kind])=>kind==='saved')[1]
+ assert.ok(row.file.startsWith('_NUL.report-'))
+ const file=host.filePath(row),id=row.id
+ for(const name of ['CON.sql','lpt2.sql','bad:file.sql','..\\outside.sql']){
+  await host.handle({op:'edit',id,row:{...row,file:name}})
+  assert.equal(events.at(-1)[0],'editError')
+ }
+ const commit=host.commitRecords
+ host.commitRecords=()=>{throw Error('index write failed')}
+ await host.handle({op:'edit',id,row:{...row,body:'select 2;'}})
+ assert.equal(events.at(-1)[0],'editError')
+ assert.equal(fs.readFileSync(file,'utf8'),row.body)
+ await host.handle({op:'delete',id})
+ assert.ok(!host.trash[id]&&fs.existsSync(file))
+ host.commitRecords=commit
+ await host.handle({op:'delete',id})
+ const reopened=fixture(dataDir).host
+ await reopened.handle({op:'load'})
+ assert.equal(reopened.trash[id].body,row.body)
+ reopened.shell.trashItem=async()=>{throw Error('not recycled')}
+ await reopened.handle({op:'purgeTrash',id})
+ await reopened.handle({op:'restoreTrash',id})
+ assert.equal(fs.readFileSync(file,'utf8'),row.body)
+})
+
+test('remembering a model key is scoped to one endpoint; changing or disabling it clears stored data',async t=>{
+ const {dataDir,host}=fixture()
+ t.after(()=>fs.rmSync(dataDir,{recursive:true,force:true}))
+ const settings={op:'settings',url:'https://one.example/v1',model:'test',key:'dummy',remember:true}
+ host.encryption={isEncryptionAvailable:()=>true,encryptString:()=> 'encrypted-test-value',decryptString:()=> 'dummy'}
+ await host.handle(settings)
+ const url=host.publicSettings().url
+ assert.ok(!fs.readFileSync(host.settingsPath,'utf8').includes('dummy'))
+ host.sessionKey=''
+ assert.equal(host.keyFor(url,''),'dummy')
+ assert.equal(host.keyFor('https://two.example/v1/chat/completions',''),'')
+ await host.handle({...settings,remember:false,key:''})
+ assert.ok(!host.settings.apiKeyEnc)
+ assert.equal(host.keyFor(url,''),'dummy')
+ await host.handle(settings)
+ await host.handle({...settings,url:'https://two.example/v1',key:''})
+ assert.ok(!host.settings.apiKeyEnc&&!host.publicSettings().remember)
+ assert.equal(host.keyFor(host.publicSettings().url,''),'')
+})
+
+test('Windows model host handles a local keyless stream and rejects unfinished SQL',async t=>{
+ const {dataDir,events,host}=fixture()
+ t.after(()=>fs.rmSync(dataDir,{recursive:true,force:true}))
+ const requests=[]
+ const server=http.createServer(async(req,res)=>{
+  let data=''
+  for await(const part of req)data+=part
+  requests.push({auth:req.headers.authorization,body:JSON.parse(data)})
+  res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8'})
+  for(const content of ['select ',"'中文' as title;"]){
+   const line=Buffer.from('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\r\n\r\n')
+   res.write(line.subarray(0,20));res.write(line.subarray(20))
+  }
+  res.end(requests.length===1?'data: [DONE]\n\n':'')
+ })
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ t.after(()=>new Promise(resolve=>server.close(resolve)))
+ await host.handle({op:'settings',url:`http://127.0.0.1:${server.address().port}`,model:'local'})
+ const generate={op:'generate',...host.publicSettings(),stream:true,prompt:'test',token:1}
+ await host.handle(generate)
+ assert.equal(requests[0].auth,undefined)
+ assert.equal(requests[0].body.stream,true)
+ assert.ok(events.some(([k,d])=>k==='generation'&&d.kind==='preview'))
+ assert.deepEqual(events.at(-1),['generation',{token:1,kind:'generated',value:"select '中文' as title;"}])
+ await host.handle({...generate,token:2})
+ assert.equal(events.at(-1)[1].kind,'aiError')
+ assert.equal(events.at(-1)[1].token,2)
 })

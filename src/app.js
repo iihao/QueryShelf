@@ -10,7 +10,7 @@ import {standards} from './standards.js'
 import {enumEditor} from './enums.js'
 import {studio} from './studio.js'
 import {createTeam} from './team.js'
-import {trashPage as trashPageHTML} from './trash.js'
+import {trashPage as trashPageHTML,systemTrash} from './trash.js'
 import {analyze,catalog,dictionaryEntry,planSQLSplit,sqlStatementCount,lineageDirective} from './catalog.js'
 import {explorer,exportContext,tablesPage} from './views.js'
 const library='全部片段',aiPage='AI 写 SQL',trashPage='回收站',modes=['数据血缘','数据字典'],sections=[...modes,'数据表','标准口径','共享码表','回收站']
@@ -82,7 +82,15 @@ import xml from 'highlight.js/lib/languages/xml'
 import markdown from 'highlight.js/lib/languages/markdown'
 for(const [k,v] of Object.entries({SQL:sql,JSON:json,MD:markdown,HTML:xml}))hl.registerLanguage(k.toLowerCase(),v)
 const icons=()=>createIcons({icons:{Tag,Sparkles,Settings,X,History,Pencil,BookOpen,Workflow,Layers,Search,ClipboardPlus,Inbox,Star,Database,FileText,CodeXml,Braces,FolderOpen,Copy,Trash2,Table2,Lightbulb,ArrowRight,Check,ChevronRight,Hash,Upload,Tags,Bookmark,ChevronDown,ChevronUp,ArrowDownWideNarrow,ListFilter,ArrowLeft,ListCollapse,List,FileCode2,PanelLeft,LocateFixed,Scan,Maximize2,Minimize2,Minus,Plus,Network,Users}})
-const $=s=>document.querySelector(s),send=(op,args={})=>window.webkit.messageHandlers.host.postMessage({op,...args})
+const $=s=>document.querySelector(s)
+const desktop=window.queryShelf
+const send=(op,args={})=>desktop?desktop.send({op,...args}):window.webkit.messageHandlers.host.postMessage({op,...args})
+const shortcut=desktop?'Ctrl+':'⌘ '
+if(desktop){
+ $('header kbd').textContent=shortcut+'F'
+ $('#paste small').textContent=shortcut+'V'
+ $('label[for="remember"]').textContent='使用 Windows 加密保存'
+}
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const icon=n=>'<i data-lucide="'+n+'"></i>'
 const types={SQL:'database',MD:'file-text',HTML:'code-xml',JSON:'braces'}
@@ -409,14 +417,14 @@ function render(reveal=false){
   const hiddenDDL=shelf.hasHiddenDDL()
   const title=hiddenDDL?'匹配的片段都是 DDL':untagged?'所有片段都已打标签':starred?'还没有收藏':'没有匹配的片段'
   const hint=hiddenDDL?'DDL 默认隐藏，可在筛选中选择「包含 DDL」。':untagged?'新归档的未标记片段会出现在这里。':starred?'在片段详情点击星标，方便以后查找。':'可以调整关键词或筛选条件。'
-  $('section').innerHTML=(rows.length?list.html:'')+'<div class="empty"><div class="hero">'+(rows.length?'<em>'+icon(untagged?'check':starred?'star':'search')+'</em>':'<img class="brandMark" src="Brand.png" alt="">')+'<h1>'+(rows.length?title:'把常用查询，放在手边')+'</h1><p>'+(rows.length?hint:'复制一段文本，按 ⌘ V 自动识别、格式化并保存。')+'</p>'+(hiddenDDL?'<button data-shelf="includeDDL">包含 DDL</button>':rows.length?'<button data-filter="全部片段">查看全部片段</button>':'<div class="badges">'+Object.keys(types).map(badge).join('')+'</div><button id="demo">'+icon('database')+'归档一条示例 SQL '+icon('arrow-right')+'</button>')+'</div></div>'
+  $('section').innerHTML=(rows.length?list.html:'')+'<div class="empty"><div class="hero">'+(rows.length?'<em>'+icon(untagged?'check':starred?'star':'search')+'</em>':'<img class="brandMark" src="Brand.png" alt="">')+'<h1>'+(rows.length?title:'把常用查询，放在手边')+'</h1><p>'+(rows.length?hint:'复制一段文本，按 '+shortcut+'V 自动识别、格式化并保存。')+'</p>'+(hiddenDDL?'<button data-shelf="includeDDL">包含 DDL</button>':rows.length?'<button data-filter="全部片段">查看全部片段</button>':'<div class="badges">'+Object.keys(types).map(badge).join('')+'</div><button id="demo">'+icon('database')+'归档一条示例 SQL '+icon('arrow-right')+'</button>')+'</div></div>'
  }else{
  id=active.id
  const r=active,body=original?r.raw:r.body
  const code=body.length>100000?esc(body):hl.highlight(body,{language:r.kind}).value
  const editingNow=editing&&current&&r.id===current.id
  const areaTag='<textarea id="editArea" spellcheck="false" autocorrect="off" autocapitalize="off" wrap="off" aria-label="编辑文件内容">'+esc(body)+'</textarea>'
- const editHTML='<div class="detail editing"><div class="inlineEditor" id="inlineEditor"><div class="editHead"><input id="editName" spellcheck="false" aria-label="文件名" value="'+esc(r.file.replace(/\.[^.]+$/,''))+'"><small id="editExt">.'+esc(r.kind.toLowerCase())+'</small><button id="editFinish" class="primary">完成</button></div>'+(r.kind==='SQL'||r.kind==='JSON'?'<div class="codeEdit"><pre id="editHL" class="hlLayer" aria-hidden="true"><code></code></pre>'+areaTag+'</div>':areaTag)+'<div class="editFoot"><small id="editStatus">修改后自动保存 · ⌘ S 立即保存</small><button id="editDiscard" hidden>放弃未保存修改</button><button id="editBeautify">格式化</button></div></div></div>'
+ const editHTML='<div class="detail editing"><div class="inlineEditor" id="inlineEditor"><div class="editHead"><input id="editName" spellcheck="false" aria-label="文件名" value="'+esc(r.file.replace(/\.[^.]+$/,''))+'"><small id="editExt">.'+esc(r.kind.toLowerCase())+'</small><button id="editFinish" class="primary">完成</button></div>'+(r.kind==='SQL'||r.kind==='JSON'?'<div class="codeEdit"><pre id="editHL" class="hlLayer" aria-hidden="true"><code></code></pre>'+areaTag+'</div>':areaTag)+'<div class="editFoot"><small id="editStatus">修改后自动保存 · '+shortcut+'S 立即保存</small><button id="editDiscard" hidden>放弃未保存修改</button><button id="editBeautify">格式化</button></div></div></div>'
  const doc=r.kind==='MD'||r.kind==='HTML'
  const linesBtn=r.kind==='SQL'?'<button id="toggleLines" class="lineToggle'+(showLines?' on':'')+'" title="'+(showLines?'隐藏行号':'显示行号')+'" aria-label="显示或隐藏行号" aria-pressed="'+(showLines?'true':'false')+'">'+icon('hash')+'</button>':''
  const switches=doc?'<div><span class="chosen">预览</span></div>':'<div><button id="pretty" class="'+(!original?'chosen':'')+'">格式化</button><button id="raw" class="'+(original?'chosen':'')+'">原文</button></div>'+linesBtn
@@ -427,7 +435,7 @@ function render(reveal=false){
  const star='<button id="star" title="'+(r.star?'取消收藏':'收藏')+'" class="'+(r.star?'gold':'')+'">'+icon('star')+'</button>'
  const publishBtn=team.configured()?'<button id="teamPublish" title="将当前片段复制到本机团队仓库，稍后同步">'+icon('upload')+'发布到团队</button>':''
  const actions='<button id="edit" title="编辑内容与文件名">'+icon('pencil')+'编辑</button>'+(r.kind==='SQL'?'<button id="aiModify" title="调用 AI 按需求修改此 SQL">'+icon('sparkles')+'AI 修改</button>':'')+splitButton(r)+publishBtn
- const more='<button id="show" title="在 Finder 显示">'+icon('folder-open')+'</button><button id="delete" title="移除">'+icon('trash-2')+'</button>'
+ const more='<button id="show" title="打开所在文件夹">'+icon('folder-open')+'</button><button id="delete" title="移除">'+icon('trash-2')+'</button>'
  const info='<div class="fileInfo"><span title="'+esc(r.file)+'">'+esc(r.file)+'</span> · '+body.split('\n').length+' 行'+(r.group&&r.groupTotal>1?'<span title="'+esc(r.groupName||'')+'"> · 同组 '+r.groupIndex+'/'+r.groupTotal+'</span>':'')+'</div>'
  const suggestions=tagSuggestions(r,map).map(({tag,count,name})=>'<button data-suggest="'+esc(tag)+'" title="'+esc('有 '+count+' 条关联片段使用此标签，关联表包括 '+name+'。点击后可确认。')+'">'+icon('tag')+esc(tag)+'</button>').join('')
  const fileTags=isDDL(r)?'':'<div class="fileTags"><button id="fileTags">'+icon('tag')+(r.tags?.length?'管理标签':'添加标签')+'</button>'+(r.tags||[]).map(t=>'<button data-filter="#'+esc(t)+'">#'+esc(t)+'</button>').join('')+(suggestions?'<small>同表建议</small>'+suggestions:'')+'</div>'
@@ -636,13 +644,14 @@ document.addEventListener('change',async e=>{
 })
 document.addEventListener('keydown',e=>{
  if($('dialog[open]')||e.isComposing)return
+ const command=desktop?e.ctrlKey:e.metaKey
  if(editing){
-  if(e.metaKey&&e.key==='s'){e.preventDefault();saveEdit();return}
+  if(command&&e.key==='s'){e.preventDefault();saveEdit();return}
   if(e.key==='Escape'){e.preventDefault();finishInline();return}
   return
  }
  if(filter===aiPage){
-  if(e.metaKey&&e.key==='f'){e.preventDefault();(ai.view()==='history'?$('#chatQuery'):$('#request')).focus();return}
+  if(command&&e.key==='f'){e.preventDefault();(ai.view()==='history'?$('#chatQuery'):$('#request')).focus();return}
   if(e.key==='Escape'){
    e.preventDefault()
    if(document.body.classList.contains('aiBusy'))return
@@ -651,7 +660,7 @@ document.addEventListener('keydown',e=>{
    return
   }
  }
- if(e.metaKey&&e.key==='f'&&!$('dialog').open){e.preventDefault();$('#search').select();$('#search').focus()}
+ if(command&&e.key==='f'&&!$('dialog').open){e.preventDefault();$('#search').select();$('#search').focus()}
  if(e.key==='Escape'){
   if(document.activeElement===$('#search')){
    if($('#search').value){e.preventDefault();$('#search').value='';$('#search').oninput()}
@@ -660,8 +669,8 @@ document.addEventListener('keydown',e=>{
   else if(shelf.picking){shelf.stopPicking();updateList()}
   else if(trail.length)goBack()
  }
- if(e.key==='ArrowLeft'&&e.metaKey&&trail.length&&!e.target.closest('input,textarea,select')){e.preventDefault();goBack()}
- if(filter===library&&visible.length&&['ArrowDown','ArrowUp'].includes(e.key)&&!e.altKey&&!e.metaKey&&!e.shiftKey&&
+ if(e.key==='ArrowLeft'&&(desktop?e.altKey:command)&&trail.length&&!e.target.closest('input,textarea,select')){e.preventDefault();goBack()}
+ if(filter===library&&visible.length&&['ArrowDown','ArrowUp'].includes(e.key)&&!e.altKey&&!command&&!e.shiftKey&&
     (e.target===$('#search')||e.target===document.body||e.target.closest('.shelfRow'))){
   const n=visible.indexOf(active)+(e.key==='ArrowDown'?1:-1)
   if(!visible[n])return
@@ -926,8 +935,8 @@ function openTrashConfirm(action,id=''){
  trashPending={action,id}
  $('#trashDialogTitle').textContent=action==='empty'?'清空回收站？':'彻底删除「'+(target?.name||'')+'」？'
  $('#trashDialogText').textContent=action==='empty'
-  ?'将把回收站内 '+trashRows.length+' 项移入系统废纸篓并从应用内移除，之后不能在应用内恢复。'
-  :'该条目将移入系统废纸篓并从回收站移除，之后不能在应用内恢复。'
+  ?'将把回收站内 '+trashRows.length+' 项移入'+systemTrash+'并从应用内移除，之后不能在应用内恢复。'
+  :'该条目将移入'+systemTrash+'并从回收站移除，之后不能在应用内恢复。'
  $('#trashConfirm').textContent=action==='empty'?'清空并删除':'彻底删除'
  const dlg=$('#trashDialog');if(!dlg.open)dlg.showModal()
 }
@@ -937,4 +946,5 @@ const standardsUI=standards({$,send,esc,toast,teamRules:()=>team.rules(),useRule
 const ai=studio({$,send,esc,toast,library:()=>({map,rows:team.mergedRows(rows),rules:standardsUI.list()}),archive:text=>{queue.push([text,'SQL']);pump()},restored:r=>{rows.unshift(r);refresh();navigate('全部片段');select(r)},
  showPage:(view,push)=>showAI(view,push),leave:leaveAI,isPage:()=>filter===aiPage})
 team.bind()
+desktop?.onMessage((kind,data)=>window.receive(kind,structuredClone(data)))
 send('load')

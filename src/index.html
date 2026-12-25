@@ -29,7 +29,7 @@
 <dialog id="config"><h3>模型设置</h3><p>兼容 OpenAI Chat Completions 的服务</p>
 <h4>API 地址</h4><input id="url" placeholder="https://api.example.com/v1" spellcheck="false"><p>可填写基础地址或以 /chat/completions 结尾的完整地址。</p>
 <h4>API Key</h4><input id="secret" type="password" autocomplete="off" placeholder="可选，留空沿用当前地址的会话密钥">
-<div class="remember"><input type="checkbox" id="remember">使用 macOS 钥匙串<button id="forget">清除密钥</button></div>
+<div class="remember"><input type="checkbox" id="remember"><label for="remember">使用 macOS 钥匙串</label><button id="forget">清除密钥</button></div>
 <h4>模型名称<button id="getModels">获取模型列表</button></h4>
 <select id="models" hidden aria-label="可用模型"></select>
 <input id="model" placeholder="选择模型或直接输入模型 ID" spellcheck="false">

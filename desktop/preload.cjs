@@ -1,17 +1,11 @@
 'use strict'
 
-const { ipcRenderer } = require('electron')
+const {contextBridge,ipcRenderer}=require('electron')
 
-window.webkit = {
-  messageHandlers: {
-    host: {
-      postMessage(message) {
-        ipcRenderer.send('host', message)
-      },
-    },
-  },
-}
-
-ipcRenderer.on('host-reply', (_event, kind, data) => {
-  if (typeof window.receive === 'function') window.receive(kind, data)
+// No Electron objects or IPC event objects cross into the page.
+contextBridge.exposeInMainWorld('queryShelf',{
+  send(message){ipcRenderer.send('shelf:request',message)},
+  onMessage(callback){
+    ipcRenderer.on('shelf:response',(_event,kind,data)=>callback(kind,data))
+  }
 })

@@ -19,15 +19,30 @@ API Key 勾选记住时通过 Electron `safeStorage`（Windows DPAPI）保存，
 
 实现说明与已知差异：
 
-- 模型请求由 Electron 主进程代理，使用非流式 `fetch`；界面仍显示发送/连接/完成阶段并支持中止，但不逐字显示 SQL 流。
+- 模型请求由 Electron 主进程发送，支持流式输出和普通 JSON 响应。流式连接中断时保留原草稿。仅允许 HTTPS 或本机 HTTP，已记住的密钥仅用于保存时的服务地址。
 - Windows 版通过 `safeStorage` 加密密钥；macOS 原生版继续使用钥匙串。
 - 团队同步通过 `git fetch` / `git merge` / `git push` 完成；冲突时中止合并并保留本地文件，后续用 Git 工具处理。
 - Windows 安装包使用 Electron 45.8.2；安装包与可执行文件未配置商业代码签名证书，Windows SmartScreen 可能提示未知发布者。
 - Windows 版首次运行不会自动读取 macOS 的 Application Support 数据；需要迁移时请从「版本与恢复 → 导出备份」后复制到 Windows 数据目录，或在新的资料库中导入内容。
 
+## 源码启动与验证
+
+在项目根目录的 PowerShell 中运行：
+
+```powershell
+npm ci                 # 首次安装，或依赖锁文件变化后运行
+npm start              # 构建界面并启动桌面窗口
+npm test               # 单元测试、宿主、模拟模型接口与本机 Git 仓库测试
+npm run test:desktop   # 启动独立 Electron 测试窗口，用临时资料库验证归档、导入、搜索和恢复
+```
+
+桌面测试使用模拟剪贴板和文件选择器，不会读写用户的剪贴板或正式资料库。源码启动与安装版默认共享资料库；若已有窗口在运行，再次启动会激活该窗口。调试时可在启动前设置 `$env:QUERYSHELF_USER_DATA` 为一个独立的数据目录。
+
+构建后可直接双击 `dist\electron\win-unpacked\QueryShelf.exe`，不能只复制这个文件。跨机器部署请使用下方的 Setup 安装包。
+
 ## 构建
 
-前置：Node.js 22+（当前发布用 Node 24）；构建 Windows 包不要求本机安装 Windows，只需在 macOS
+前置：Node.js 22.12+（当前发布用 Node 24）；构建 Windows 包不要求本机安装 Windows，只需在 macOS
 或 Linux 上运行 electron-builder（electron-builder 会自动下载 Windows Electron 运行时和 NSIS）。
 
 ```bash
@@ -52,7 +67,7 @@ dist/electron/QueryShelf-<version>-Windows-x64-Setup.exe
 相关文件：
 
 - `desktop/main.cjs`：Electron 窗口、菜单、安全存储与宿主 IPC
-- `desktop/preload.cjs`：把 `window.webkit.messageHandlers.host` 接到 Electron IPC
+- `desktop/preload.cjs`：在隔离的渲染环境中通过 `window.queryShelf` 传递请求和响应，不暴露 Node.js 或 IPC 对象
 - `desktop/host.cjs`：本地资料库、回收站、AI、备份、团队 Git 同步的跨平台宿主实现
 - `scripts/build-desktop.mjs`：将 `src/app.js` 打包到 `desktop/dist` 并复制静态资源
 - `scripts/package-macos.sh`：构建并挂载验证 macOS DMG
