@@ -1,0 +1,51 @@
+{
+  "name": "queryshelf-windows",
+  "productName": "QueryShelf",
+  "version": "4.10.2",
+  "description": "QueryShelf — local-first SQL and metadata workbench",
+  "author": "QueryShelf contributors",
+  "license": "MIT",
+  "main": "main.cjs",
+  "private": true,
+  "dependencies": {},
+  "build": {
+    "appId": "local.queryshelf.desktop",
+    "productName": "QueryShelf",
+    "electronVersion": "45.8.2",
+    "directories": {
+      "output": "../dist/electron",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "host.cjs",
+      "prompts.cjs",
+      "package.json",
+      "dist/**/*"
+    ],
+    "npmRebuild": false,
+    "buildDependenciesFromSource": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico",
+      "artifactName": "QueryShelf-${version}-Windows-${arch}-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "QueryShelf",
+      "uninstallDisplayName": "QueryShelf"
+    }
+  }
+}

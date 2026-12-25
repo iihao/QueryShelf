@@ -1,4 +1,7 @@
 {
+  "name": "queryshelf",
+  "version": "4.10.2",
+  "private": true,
   "dependencies": {
     "esbuild": "^0.28.2",
     "highlight.js": "^11.13.0",
@@ -8,6 +11,13 @@
   },
   "type": "module",
   "scripts": {
-    "test": "node check.js && node --test tests/*.test.js"
+    "test": "node check.js && node --test tests/*.test.js",
+    "desktop:build": "node scripts/build-desktop.mjs",
+    "dist:mac": "bash scripts/package-macos.sh && node scripts/checksum.mjs",
+    "dist:win": "npm run desktop:build && electron-builder --projectDir desktop --win nsis --x64 && node scripts/checksum.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
   }
 }

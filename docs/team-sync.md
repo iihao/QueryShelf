@@ -74,6 +74,14 @@ git clone git@github.com:your-account/queryshelf-content.git \
   "$HOME/Library/Application Support/QueryShelf/Team"
 ```
 
+Windows（PowerShell）：
+
+```powershell
+git clone git@github.com:your-account/queryshelf-content.git "$env:APPDATA\QueryShelf\Team"
+```
+
+Windows 版使用 Electron 外壳，详细的安装包、数据目录与已知差异见 [windows-shell.md](windows-shell.md)。
+
 QueryShelf 启动时会自动发现这个默认目录。也可以在左侧「团队同步」→「选择团队内容仓库」选择其他本地克隆目录；选择会保存到本机偏好，不会写入仓库。
 
 第一次克隆后，在每个成员电脑上至少打开一次 QueryShelf。即使云端不可访问，本地目录仍然会作为完整内容库读取。团队内容进入：

@@ -38,7 +38,7 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>QueryShelf</string>
 <key>CFBundleIdentifier</key><string>local.queryshelf.desktop</string>
 <key>CFBundleVersion</key><string>23</string>
-<key>CFBundleShortVersionString</key><string>4.10.1</string>
+<key>CFBundleShortVersionString</key><string>4.10.2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>QueryMark</string>
 <key>NSHighResolutionCapable</key><true/>

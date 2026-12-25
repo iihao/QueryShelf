@@ -1,6 +1,13 @@
-# QueryShelf 4.10.1
+# QueryShelf 4.10.2
 
-macOS 本地应用，打包版本为 Apple Silicon 本机签名。运行打包版不需要 Node.js。使用源码时请安装 Xcode 命令行工具和 Node.js，运行 `npm ci`、`npm test`、`bash build.sh ./QueryShelf.app`。
+本地优先的 SQL 与数据管理工具。macOS 使用 Swift/WKWebView 原生外壳（Apple Silicon）；Windows 使用 Electron 外壳，复用同一套 Web 界面与本地数据格式。运行安装包不需要 Node.js，源码构建见下方。
+
+## 下载安装包
+
+- **macOS（Apple Silicon）**：[QueryShelf-4.10.2-macOS-arm64.dmg](https://github.com/iihao/QueryShelf/releases/download/v4.10.2/QueryShelf-4.10.2-macOS-arm64.dmg)
+- **Windows x64**：[QueryShelf-4.10.2-Windows-x64-Setup.exe](https://github.com/iihao/QueryShelf/releases/download/v4.10.2/QueryShelf-4.10.2-Windows-x64-Setup.exe)
+
+安装包当前未配置商业代码签名证书：macOS 首次打开可能需要在 Finder 中右键「打开」，Windows SmartScreen 可能提示未知发布者。Windows 版说明与构建方式见 [docs/windows-shell.md](docs/windows-shell.md)。源码构建：`npm ci`、`npm test`、`bash build.sh ./QueryShelf.app`；安装包构建：`npm run dist:mac` / `npm run dist:win`。
 
 ## 4.10 团队同步：公开外壳 + 私有内容库
 
@@ -161,3 +168,11 @@ AI 写 SQL 的参考选择改为「系统自动检索为主、手动选择为关
 ## 4.10.1 回收站
 
 主资料库「移除」不再直接移入系统废纸篓：确认后条目从资料库移出并进入侧栏「回收站」（`Library/.trash.json` 记录原索引信息与 `trashedAt`，原文件移到 `Library/.trash/`，替换前仍保留「删除前」快照）；回收站不参与检索、数据字典、血缘和 AI 参考，也不计入原分类与标签数量。回收站页面可按标题、文件名、正文或标签搜索，每条显示类型、原文件、移除时间与内容摘要，提供「恢复」「彻底删除」及「清空回收站」：恢复会校验文件内容并放回原类型目录（原位置冲突或文件缺失时拒绝并保留回收站条目），成功后自动打开恢复的片段（DDL 仍进入数据字典）；彻底删除/清空需二次确认，将文件移入系统废纸篓并从 `.trash.json` 移除索引，同时保留「彻底删除前」快照。回收站索引若被外部修改会暂停相关写入并保护原文件；不支持自动清空。
+
+## 4.10.2 JSON 自动换行缩进
+
+JSON 格式化改为强制多行展开（2 空格缩进，每个对象字段/数组元素一行），不再因内容较短而压缩成单行或把对象、数组折叠到同一行；仍通过 Prettier JSON 解析器保留大整数原样与字段顺序，失败时保留原文并提示。
+
+### 4.10.2 Windows 外壳与安装包
+
+新增 Electron Windows 外壳、Windows 菜单、本机资料库/回收站/版本恢复、模型配置与请求、团队 Git 同步，并复用同一套 Web 界面和示例内容。新增 `npm run dist:win`（NSIS x64 安装包）与 `npm run dist:mac`（挂载验证的 macOS DMG）打包脚本；构建说明与已知差异见 [docs/windows-shell.md](docs/windows-shell.md)。

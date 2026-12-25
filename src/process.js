@@ -266,7 +266,7 @@ export async function processText(raw,kind=detect(raw),converted=''){
     body=input
     tips.push('内容较长（'+input.length+' 字符），已跳过格式化并保留原文，避免卡顿。')
    }else{
-    body=await prettier.format(input,{parser:{MD:'markdown',HTML:'html',JSON:'json'}[kind],plugins:[md,html,babel,estree],printWidth:86,embeddedLanguageFormatting:'off'})
+    body=await prettier.format(input,{parser:{MD:'markdown',HTML:'html',JSON:'json'}[kind],plugins:[md,html,babel,estree],printWidth:kind==='JSON'?1:86,tabWidth:2,embeddedLanguageFormatting:'off'})
    }
    key=kind==='JSON'||kind==='MD'&&input!==raw?body:raw.replace(/\r\n/g,'\n').trimEnd()
   }

@@ -5,3 +5,5 @@ node_modules/
 
 .work/
 docs/lan-sharing.md
+dist/
+desktop/dist/

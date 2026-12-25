@@ -591,3 +591,12 @@ import {trashPage as trashPageHTML} from './src/trash.js'
  assert.ok(eh.includes('回收站是空的')&&!eh.includes('清空回收站')&&!eh.includes('data-trash-action'))
  console.log('Recycle bin page passed')
 }
+
+const jsonDoc=await processText('{"a":1,"b":{"c":[1,2,3]},"n":12345678901234567890}','JSON')
+assert.equal(jsonDoc.kind,'JSON')
+assert.ok(jsonDoc.body.includes('\n  "a": 1,'))
+assert.ok(jsonDoc.body.includes('\n  "b": {\n'))
+assert.ok(jsonDoc.body.includes('\n    "c": [\n      1,\n      2,\n      3\n    ]'))
+assert.ok(jsonDoc.body.includes('12345678901234567890'))
+assert.equal((await processText(jsonDoc.body,'JSON')).body,jsonDoc.body)
+console.log('JSON pretty formatting passed')
