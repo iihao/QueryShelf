@@ -74,14 +74,14 @@ function navigate(mode,name='',push=false,q='',queryId=''){
  if(!push&&$('.tablesPage'))$('.tablesPage').scrollTop=0
 }
 import {processText,detect} from './process.js'
-import {createIcons,Tag,Sparkles,Settings,X,History,Pencil,BookOpen,Workflow,Layers,Search,ClipboardPlus,Inbox,Star,Database,FileText,CodeXml,Braces,FolderOpen,Copy,Trash2,Table2,Lightbulb,ArrowRight,Check,ChevronRight,Hash,Upload,Tags,Bookmark,ChevronDown,ChevronUp,ArrowDownWideNarrow,ListFilter,ArrowLeft,ListCollapse,List,FileCode2,PanelLeft,LocateFixed,Scan,Maximize2,Minimize2,Minus,Plus,Network,Users} from 'lucide'
+import {createIcons,Tag,Sparkles,Settings,X,History,Pencil,BookOpen,Workflow,Layers,Search,ClipboardPlus,Inbox,Star,Database,FileText,CodeXml,Braces,FolderOpen,Copy,Trash2,Table2,Lightbulb,ArrowRight,Check,ChevronRight,Hash,Upload,Tags,Bookmark,ChevronDown,ChevronUp,ArrowDownWideNarrow,ListFilter,ArrowLeft,ListCollapse,List,FileCode2,PanelLeft,LocateFixed,Scan,Maximize2,Minimize2,Minus,Plus,Network,Users,Info} from 'lucide'
 import hl from 'highlight.js/lib/core'
 import sql from 'highlight.js/lib/languages/sql'
 import json from 'highlight.js/lib/languages/json'
 import xml from 'highlight.js/lib/languages/xml'
 import markdown from 'highlight.js/lib/languages/markdown'
 for(const [k,v] of Object.entries({SQL:sql,JSON:json,MD:markdown,HTML:xml}))hl.registerLanguage(k.toLowerCase(),v)
-const icons=()=>createIcons({icons:{Tag,Sparkles,Settings,X,History,Pencil,BookOpen,Workflow,Layers,Search,ClipboardPlus,Inbox,Star,Database,FileText,CodeXml,Braces,FolderOpen,Copy,Trash2,Table2,Lightbulb,ArrowRight,Check,ChevronRight,Hash,Upload,Tags,Bookmark,ChevronDown,ChevronUp,ArrowDownWideNarrow,ListFilter,ArrowLeft,ListCollapse,List,FileCode2,PanelLeft,LocateFixed,Scan,Maximize2,Minimize2,Minus,Plus,Network,Users}})
+const icons=()=>createIcons({icons:{Tag,Sparkles,Settings,X,History,Pencil,BookOpen,Workflow,Layers,Search,ClipboardPlus,Inbox,Star,Database,FileText,CodeXml,Braces,FolderOpen,Copy,Trash2,Table2,Lightbulb,ArrowRight,Check,ChevronRight,Hash,Upload,Tags,Bookmark,ChevronDown,ChevronUp,ArrowDownWideNarrow,ListFilter,ArrowLeft,ListCollapse,List,FileCode2,PanelLeft,LocateFixed,Scan,Maximize2,Minimize2,Minus,Plus,Network,Users,Info}})
 const $=s=>document.querySelector(s),send=(op,args={})=>window.webkit.messageHandlers.host.postMessage({op,...args})
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const icon=n=>'<i data-lucide="'+n+'"></i>'
@@ -94,7 +94,7 @@ const date=t=>dateFormat.format(t)
 const diagram=createLineageView({$,esc,icon,icons,date,render,edit:openLineage,focusTable:name=>navigate('数据血缘',name,true)})
 const shelf=createShelf({$,esc,icon,badge,toast,send})
 function toast(msg){clearTimeout(timer);$('output').hidden=false;$('output').textContent=msg;timer=setTimeout(()=>$('output').hidden=true,3200)}
-const team=createTeam({$,send,esc,toast,icon,onChange:()=>{refresh();render()}})
+const team=createTeam({$,send,esc,toast,icon,localRows:()=>rows,personalLineage:()=>lineage,onChange:changed=>{if(changed)refresh();if(!editing)render()}})
 function select(r){
  const entry=dictionaryEntry(map,r.analysis)
  if(entry)return navigate('数据字典',entry.name)
@@ -366,8 +366,13 @@ function render(reveal=false){
  const q=$('#search').value.toLowerCase().trim()
  $('#search').placeholder=modes.includes(filter)?'搜索表名、字段或注释':'搜索标题、标签、表名或正文'
  if(filter===teamPage){
-  $('#search').placeholder='团队同步'
-  $('section').innerHTML=team.page(q);icons();return
+  $('#search').placeholder='搜索当前页的片段、文件或提交'
+  const pageTop=$('.teamPage')?.scrollTop||0,pickTop=$('.teamPickList')?.scrollTop||0,reviewTop=$('.reviewRows')?.scrollTop||0
+  $('section').innerHTML=team.page(q);icons()
+  $('.teamPage').scrollTop=pageTop
+  if($('.teamPickList'))$('.teamPickList').scrollTop=pickTop
+  if($('.reviewRows'))$('.reviewRows').scrollTop=reviewTop
+  return
  }
  if(filter===trashPage){
   $('#search').placeholder='搜索回收站中的标题、文件名或正文'
@@ -425,7 +430,7 @@ function render(reveal=false){
  const view=doc?'<div class="docPreview '+(r.kind==='MD'?'mdPreview':'htmlPreview')+'">'+(r.kind==='MD'?renderMarkdown(body):renderHTML(body,esc))+'</div>':codeView
  const syntax=r.kind==='SQL'?checkSQL(body):[]
  const star='<button id="star" title="'+(r.star?'取消收藏':'收藏')+'" class="'+(r.star?'gold':'')+'">'+icon('star')+'</button>'
- const publishBtn=team.configured()?'<button id="teamPublish" title="将当前片段复制到本机团队仓库，稍后同步">'+icon('upload')+'发布到团队</button>':''
+ const publishBtn=team.configured()?'<button id="teamPublish" title="加入共享清单，预览后再发布">'+icon('upload')+'发布到团队</button>':''
  const actions='<button id="edit" title="编辑内容与文件名">'+icon('pencil')+'编辑</button>'+(r.kind==='SQL'?'<button id="aiModify" title="调用 AI 按需求修改此 SQL">'+icon('sparkles')+'AI 修改</button>':'')+splitButton(r)+publishBtn
  const more='<button id="show" title="在 Finder 显示">'+icon('folder-open')+'</button><button id="delete" title="移除">'+icon('trash-2')+'</button>'
  const info='<div class="fileInfo"><span title="'+esc(r.file)+'">'+esc(r.file)+'</span> · '+body.split('\n').length+' 行'+(r.group&&r.groupTotal>1?'<span title="'+esc(r.groupName||'')+'"> · 同组 '+r.groupIndex+'/'+r.groupTotal+'</span>':'')+'</div>'
@@ -485,7 +490,7 @@ document.addEventListener('click',async e=>{
   }
   if(d.shelf==='fold'||d.shelf==='pickGroup')return
  }
- if(d.team!=null||d.teamrow!=null)return team.click(b)
+ if(d.team!=null||d.teamrow!=null||d.teampick!=null)return team.click(b)
  if(d.rule!=null||b.id.startsWith('rule'))return standardsUI.click(b)
  if(d.pickbook!=null){id=d.pickbook;render();return}
  if(d.newbook!=null)return notes.open()
@@ -586,7 +591,8 @@ document.addEventListener('click',async e=>{
  case 'copy':send('copy',{text:original?active.raw:active.body});break
  case 'teamPublish':
   if(!team.configured())return toast('请先在左侧「团队同步」选择团队内容仓库')
-  send('teamPublish',{id:active.id});break
+  if(team.selectForReview(active)){navigate(teamPage,'',true);toast('已加入共享清单，点「预览同步」核对变更')}else toast('正在同步，请稍候')
+  break
  case 'upload':send('upload');break
  case 'paste':case 'folder':case 'show':send(b.id,{id});break
  case 'star':send('star',{id,star:!active.star});break
@@ -792,7 +798,7 @@ async function beautifyInline(){
 window.finishEditing=async()=>{
  if(editing&&!await commitEdit())return false
  if($('#shelfFilters').open||$('#lineageEditor').open||$('#tableRename').open||renameBusy||lineageBusy)return false
- if(!tagUI.canClose()||!standardsUI.canClose()||!notes.canClose())return false
+ if(!team.canClose()||!tagUI.canClose()||!standardsUI.canClose()||!notes.canClose())return false
  if(!await ai.flush())return false
  return !pending&&!queue.length&&!awaitingDelete
 }

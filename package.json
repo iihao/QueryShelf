@@ -1,6 +1,6 @@
 {
   "name": "queryshelf",
-  "version": "4.10.2",
+  "version": "4.11.0",
   "private": true,
   "dependencies": {
     "esbuild": "^0.28.2",

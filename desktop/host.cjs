@@ -1,5 +1,6 @@
 'use strict'
 
+const teamEngine = require('./team-engine.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
@@ -23,6 +24,7 @@ const ERROR_KINDS = {
   restoreTrash: 'trashError',
   purgeTrash: 'trashError',
   emptyTrash: 'trashError',
+  teamConnect: 'teamError',
   teamChoose: 'teamError',
   teamSync: 'teamError',
   teamReload: 'teamError',
@@ -51,15 +53,27 @@ function writeJSON(file, value, pretty = false) {
   fs.renameSync(tmp, file)
 }
 
+function stableJSON(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return '[' + value.map(stableJSON).join(',') + ']'
+  return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + stableJSON(value[key])).join(',') + '}'
+}
+
+const canonicalHash = value => sha256(stableJSON(value))
+
 function safeName(name) {
   const cleaned = String(name || '').replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/[. ]+$/g, '')
   return (cleaned || 'item').slice(0, 45)
 }
 
-function validWindowsName(name) {
+const validWindowsName = name => {
   return typeof name === 'string' && name.length > 0 && name === path.basename(name)
     && !/[<>:"/\\|?*\x00-\x1f]/.test(name) && !/[. ]$/.test(name)
 }
+
+// Team repository paths are derived from IDs; keep them to a portable filename set.
+const safeTeamId = value => typeof value === 'string' && value.length > 0 && value.length <= 120
+  && !value.startsWith('.') && /^[A-Za-z0-9._-]+$/.test(value)
 
 function endpoint(raw) {
   let url
@@ -480,16 +494,28 @@ class Host {
   }
 
   teamRepoURL() {
-    if (this.settings.teamRepoPath) return path.resolve(this.settings.teamRepoPath)
+    if (this.settings.teamRepoPath) return fs.existsSync(this.settings.teamRepoPath) ? fs.realpathSync(this.settings.teamRepoPath) : path.resolve(this.settings.teamRepoPath)
     const fallback = path.join(this.dataDir, 'Team')
-    if (fs.existsSync(path.join(fallback, 'queryshelf.team.json'))) return fallback
+    if (fs.existsSync(path.join(fallback, 'queryshelf.team.json'))) return fs.realpathSync(fallback)
     return ''
+  }
+
+  teamRead(file) {
+    const info = fs.lstatSync(file)
+    if (!info.isFile() || info.size > 2000000 || fs.realpathSync(file) !== path.resolve(file)) throw Error('文件过大或路径包含链接')
+    return fs.readFileSync(file, 'utf8')
+  }
+
+  teamFiles(dir) {
+    if (!fs.existsSync(dir)) return []
+    if (!fs.lstatSync(dir).isDirectory()) throw Error('团队目录不是普通目录')
+    return fs.readdirSync(dir).filter(n => n.endsWith('.json')).sort()
   }
 
   readTeamManifest(repo) {
     const manifestFile = path.join(repo, 'queryshelf.team.json')
     if (!fs.existsSync(manifestFile)) throw new Error('团队仓库缺少 queryshelf.team.json')
-    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
+    const manifest = JSON.parse(this.teamRead(manifestFile))
     if (!manifest || manifest.format !== 'queryshelf-team' || manifest.schemaVersion !== 1 || !manifest.teamName) {
       throw new Error('团队清单格式无效：需要 queryshelf-team v1。')
     }
@@ -497,7 +523,7 @@ class Host {
   }
 
   teamState(repo) {
-    const state = { git: false, dirty: 0, branch: '', upstream: '', ahead: 0, behind: 0, lastCommit: '', lastCommitAt: 0, lastSync: Number(this.settings.teamLastSync) || 0, remote: '' }
+    const state = { git: false, dirty: 0, branch: '', upstream: '', ahead: 0, behind: 0, lastCommit: '', lastCommitAt: 0, lastSync: Number(this.settings.teamSyncTimes?.[repo]) || 0, remote: '' }
     const inside = this.gitSync(['rev-parse', '--is-inside-work-tree'], repo)
     if (inside.status !== 0 || String(inside.stdout || '').trim() !== 'true') return state
     state.git = true
@@ -523,6 +549,11 @@ class Host {
       if (lines.length >= 2) { state.lastCommit = lines[0]; state.lastCommitAt = (Number(lines[1]) || 0) * 1000 }
       if (lines.length >= 3) state.lastCommitTitle = lines[2]
     }
+    const logRows = this.gitSync(['log', '-12', '--format=%h%x09%ct%x09%an%x09%s'], repo)
+    state.history = String(logRows.stdout||'').trim().split('\n').filter(Boolean).map(line => {
+      const [id, at, author, title] = line.split('\t')
+      return { id, at: Number(at)*1000, author, title }
+    })
     return state
   }
 
@@ -533,10 +564,10 @@ class Host {
       const manifest = this.readTeamManifest(repo)
       const rows = [], standards = [], books = []
       const bindings = {}, lineage = {}, problems = []
-      const list = dir => fs.existsSync(dir) ? fs.readdirSync(dir).filter(n => n.endsWith('.json')).sort() : []
+      const list = dir => this.teamFiles(dir)
       for (const name of list(path.join(repo, 'rows'))) {
         try {
-          const row = JSON.parse(fs.readFileSync(path.join(repo, 'rows', name), 'utf8'))
+          const row = JSON.parse(this.teamRead(path.join(repo, 'rows', name)))
           const id = name.slice(0, -5)
           if (row.id !== id || !['SQL', 'MD', 'HTML', 'JSON'].includes(row.kind) || typeof row.name !== 'string' || !row.name.trim()) throw new Error('记录标识、类型或名称为空')
           const body = typeof row.body === 'string' ? row.body : typeof row.raw === 'string' ? row.raw : ''
@@ -549,7 +580,7 @@ class Host {
       }
       for (const name of list(path.join(repo, 'standards'))) {
         try {
-          const row = JSON.parse(fs.readFileSync(path.join(repo, 'standards', name), 'utf8'))
+          const row = JSON.parse(this.teamRead(path.join(repo, 'standards', name)))
           const id = name.slice(0, -5)
           if (row.id !== id || typeof row.name !== 'string' || !row.name.trim() || typeof row.sql !== 'string' || !row.sql.trim()) throw new Error('口径标识、名称或条件缺失')
           if (!Array.isArray(row.aliases)) row.aliases = []
@@ -561,7 +592,7 @@ class Host {
       }
       for (const name of list(path.join(repo, 'codebooks'))) {
         try {
-          const row = JSON.parse(fs.readFileSync(path.join(repo, 'codebooks', name), 'utf8'))
+          const row = JSON.parse(this.teamRead(path.join(repo, 'codebooks', name)))
           const id = name.slice(0, -5)
           if (row.id !== id || typeof row.name !== 'string' || !row.name.trim() || !Array.isArray(row.items) || !row.items.every(i => i && typeof i.value === 'string' && typeof i.label === 'string')) throw new Error('码表标识、名称或码值缺失')
           if (typeof row.source !== 'string') row.source = ''
@@ -572,14 +603,14 @@ class Host {
       const bookIds = new Set(books.map(b => b.id))
       for (const name of list(path.join(repo, 'bindings'))) {
         try {
-          const row = JSON.parse(fs.readFileSync(path.join(repo, 'bindings', name), 'utf8'))
+          const row = JSON.parse(this.teamRead(path.join(repo, 'bindings', name)))
           if (typeof row.key !== 'string' || !bookIds.has(row.bookId)) throw new Error('绑定缺少字段键或码表')
           bindings[row.key] = row.bookId
         } catch (error) { problems.push(`bindings/${name}：${error.message}`) }
       }
       for (const name of list(path.join(repo, 'lineage'))) {
         try {
-          const row = JSON.parse(fs.readFileSync(path.join(repo, 'lineage', name), 'utf8'))
+          const row = JSON.parse(this.teamRead(path.join(repo, 'lineage', name)))
           const id = name.slice(0, -5)
           if (row.rowId !== id || !Array.isArray(row.upstream) || !Array.isArray(row.downstream)) throw new Error('血缘标识或上下游缺失')
           lineage[id] = { upstream: row.upstream.map(String), downstream: row.downstream.map(String) }
@@ -595,118 +626,184 @@ class Host {
     this.emit('teamLoaded', this.teamPayload())
   }
 
+  canonicalRow(row, id) {
+    return {
+      schemaVersion: 1, id, kind: row.kind, name: row.name, body: row.body,
+      raw: typeof row.raw === 'string' ? row.raw : row.body,
+      ddl: row.ddl === true, time: row.time || 0,
+      ...(Number.isFinite(row.modified) ? { modified: row.modified } : {}),
+    }
+  }
+
+  teamAutoFiles() {
+    const out = {}
+    const autoIds = new Set()
+    for (const row of Object.values(this.records)) if (row.ddl === true && safeTeamId(row.id)) autoIds.add(row.id)
+    const lineageRows = isObject(this.lineage && this.lineage.rows) ? this.lineage.rows : {}
+    for (const [id, spec] of Object.entries(lineageRows)) {
+      if (!safeTeamId(id) || !isObject(spec) || !this.records[id]) continue
+      if (this.records[id]) autoIds.add(id)
+    }
+    for (const id of [...autoIds].sort()) {
+      if (this.records[id]) out[`rows/${id}.json`] = this.canonicalRow(this.records[id], id)
+    }
+    for (const rule of Array.isArray(this.rules) ? this.rules : []) {
+      if (!rule || !safeTeamId(rule.id) || typeof rule.name !== 'string' || !rule.name || typeof rule.sql !== 'string' || !rule.sql) continue
+      out[`standards/${rule.id}.json`] = {
+        id: rule.id, name: rule.name, sql: rule.sql,
+        aliases: Array.isArray(rule.aliases) ? rule.aliases : [],
+        note: typeof rule.note === 'string' ? rule.note : '',
+        enabled: rule.enabled !== false,
+      }
+    }
+    const books = Array.isArray(this.enums && this.enums.books) ? this.enums.books : []
+    const bookIds = new Set()
+    for (const book of books) {
+      if (!book || !safeTeamId(book.id) || typeof book.name !== 'string' || !book.name || !Array.isArray(book.items)) continue
+      const items = book.items.filter(i => i && typeof i.value === 'string' && typeof i.label === 'string').map(i => ({ value: i.value, label: i.label }))
+      out[`codebooks/${book.id}.json`] = { id: book.id, name: book.name, items, source: typeof book.source === 'string' ? book.source : '' }
+      bookIds.add(book.id)
+    }
+    for (const [key, bookId] of Object.entries((this.enums && this.enums.bindings) || {})) {
+      if (!bookIds.has(bookId)) continue
+      out[`bindings/${sha256(key)}.json`] = { schemaVersion: 1, key, bookId }
+    }
+    for (const [id, spec] of Object.entries(lineageRows)) {
+      if (!safeTeamId(id) || !isObject(spec) || !this.records[id]) continue
+      out[`lineage/${id}.json`] = { schemaVersion: 1, rowId: id, upstream: Array.isArray(spec.upstream) ? spec.upstream.map(String) : [], downstream: Array.isArray(spec.downstream) ? spec.downstream.map(String) : [] }
+    }
+    return out
+  }
+
+  saveTeamAutoBase(repo, map) {
+    if (!isObject(this.settings.teamAutoBases)) this.settings.teamAutoBases = {}
+    this.settings.teamAutoBases[repo] = map
+    this.saveSettings()
+  }
+
+  teamStep(repo, op) {
+    if (op.base) {
+      this.saveTeamAutoBase(repo, op.base)
+    } else if (op.snapshot) {
+      this.readTeamManifest(repo)
+      const files = {}
+      for (const dir of ['rows','standards','codebooks','bindings','lineage']) {
+        for (const name of this.teamFiles(path.join(repo, dir))) files[dir+'/'+name] = this.teamRead(path.join(repo,dir,name))
+      }
+      return {files}
+    } else {
+      if (!teamEngine.resource.test(op.path)) throw Error('无效的共享路径')
+      const target = path.join(repo,op.path)
+      ensureDir(path.dirname(target))
+      if (fs.realpathSync(path.dirname(target)) !== path.dirname(target)) throw Error('共享目录包含链接')
+      const original = fs.existsSync(target) ? this.teamRead(target) : null
+      if (original !== op.before) throw Error('文件已变化，请重新预览 '+op.path)
+      if (op.after === null) fs.unlinkSync(target)
+      else {
+        if (Buffer.byteLength(op.after) > 2000000) throw Error('文件超过 2 MB '+op.path)
+        const tmp = target+'.'+crypto.randomUUID()
+        fs.writeFileSync(tmp,op.after,{flag:'wx'})
+        try { fs.renameSync(tmp,target) } finally { fs.rmSync(tmp,{force:true}) }
+      }
+    }
+    return {}
+  }
+
+  async teamConnect(d) {
+    if (this.teamSyncing) throw Error('正在同步，请稍候')
+    const create = d.mode === 'create'
+    const author = String(d.author||'').trim(), name = String(d.name||'').trim()
+    if (!author || author.length>60 || /[<>\r\n]/.test(author) || (create && (!name || name.length>80))) throw Error('请填写有效的署名和团队名称')
+    this.teamSyncing = true
+    try {
+      const result = await this.dialog.showOpenDialog({properties:['openDirectory'], title:create?'选择新团队库的共享父目录':'选择共享目录中的 QueryShelf-Team.git'})
+      if (result.canceled || !result.filePaths?.length) { this.emit('teamConnectCancelled',{}); return }
+      const folder = fs.realpathSync(result.filePaths[0])
+      let remote = path.join(folder,'QueryShelf-Team.git')
+      if (!create && !fs.existsSync(remote)) remote = folder
+      const root = path.join(this.dataDir,'Teams')
+      ensureDir(root)
+      const repo = path.join(fs.realpathSync(root),sha256(remote).slice(0,24))
+      const git = async (...args) => {
+        const result = await this.gitAsync(args,root)
+        if (result.status !== 0) throw Error('Git '+args[0]+' 失败，请检查 Git 安装、共享盘连接和目录权限。'+String(result.stderr||'').slice(0,250))
+        return result.stdout.trim()
+      }
+      if (create) {
+        if (fs.existsSync(remote) || fs.existsSync(repo)) throw Error('团队目录已存在，请加入已有团队或选择新的父目录。')
+        fs.mkdirSync(remote)
+        await git('init','--bare','--shared=group','--initial-branch=main',remote)
+      } else if (!fs.existsSync(path.join(remote,'HEAD')) || !fs.existsSync(path.join(remote,'objects'))) {
+        throw Error('请选择团队的共享 Git 目录。已有本地克隆请用「选择团队内容仓库」。')
+      }
+      if (!fs.existsSync(repo)) await git('clone','--no-local','--',remote,repo)
+      else {
+        const origin=await git('-C',repo,'remote','get-url','origin')
+        if (path.resolve(origin)!==path.resolve(remote)) throw Error('本地克隆的来源已变更，已停止切换')
+        this.readTeamManifest(repo)
+      }
+      await git('-C',repo,'config','--local','user.name',author)
+      await git('-C',repo,'config','--local','user.email','member@queryshelf.invalid')
+      if (create) {
+        await git('-C',repo,'symbolic-ref','HEAD','refs/heads/main')
+        const manifest = 'queryshelf.team.json'
+        fs.writeFileSync(path.join(repo,manifest),JSON.stringify({format:'queryshelf-team',schemaVersion:1,teamName:name,createdAt:new Date().toISOString()},null,2)+'\n',{flag:'wx'})
+        await git('-C',repo,'add','--',manifest)
+        await git('-C',repo,'commit','-m','Create QueryShelf team')
+        await git('-C',repo,'push','-u','origin','HEAD:refs/heads/main')
+      }
+      this.readTeamManifest(repo)
+      this.settings.teamRepoPath=fs.realpathSync(repo)
+      this.saveSettings()
+      this.emitTeamLoaded()
+    } finally { this.teamSyncing=false }
+  }
+
   async teamChoose() {
+    if (this.teamSyncing) throw Error("正在同步，请稍候")
     const result = await this.dialog.showOpenDialog({ properties: ['openDirectory'], title: '选择团队内容仓库', message: '选择本机已克隆的私有团队内容目录' })
     if (result.canceled || !result.filePaths || !result.filePaths[0]) return
-    const repo = path.resolve(result.filePaths[0])
+    const repo = fs.realpathSync(result.filePaths[0])
     this.readTeamManifest(repo)
     this.settings.teamRepoPath = repo
     this.saveSettings()
     this.emitTeamLoaded()
   }
 
-  async teamSync() {
-    if (this.teamSyncing) throw new Error('正在同步，请稍候')
+  async teamSync(selection, request = {mode:'direct'}) {
+    if (this.teamSyncing) throw Error('正在同步，请稍候')
     const repo = this.teamRepoURL()
-    if (!repo) throw new Error('请先选择团队内容仓库')
+    if (!repo) throw Error('请先选择团队内容仓库')
     this.readTeamManifest(repo)
     this.teamSyncing = true
-    const fail = (message, conflict = []) => ({ ok: false, message, conflict })
     try {
-      const dirty = await this.gitAsync(['status', '--porcelain=v1', '--untracked-files=normal'], repo, 20000)
-      if (dirty.status !== 0) return fail('无法读取团队仓库状态：' + String(dirty.stderr || '').trim())
-      if (String(dirty.stdout || '').trim()) return fail('团队仓库有未提交修改，请先提交或处理后再同步。')
-      const before = await this.gitAsync(['rev-parse', 'HEAD'], repo, 15000)
-      if (before.status !== 0) return fail('团队仓库还没有提交，请先创建初始提交。')
-      const beforeHash = String(before.stdout || '').trim()
-      const fetched = await this.gitAsync(['fetch', '--prune', '--no-recurse-submodules', 'origin'], repo, 120000)
-      if (fetched.status !== 0) return fail('无法连接远端，本地内容仍可使用：' + String(fetched.stderr || '').trim())
-      const branch = await this.gitAsync(['branch', '--show-current'], repo, 10000)
-      const branchName = String(branch.stdout || '').trim()
-      if (branch.status !== 0 || !branchName) return fail('当前为分离头指针，请在团队仓库切到主分支后再同步。')
-      const upstream = await this.gitAsync(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], repo, 10000)
-      if (upstream.status !== 0) return fail('当前分支未设置上游分支，请先执行 git branch --set-upstream-to=origin/main。')
-      const up = String(upstream.stdout || '').trim()
-      const counts = await this.gitAsync(['rev-list', '--left-right', '--count', 'HEAD...@{u}'], repo, 15000)
-      if (counts.status !== 0) return fail('无法比较本地与远端版本：' + String(counts.stderr || '').trim())
-      const parts = String(counts.stdout || '').trim().split(/\s+/).map(Number)
-      const ahead = parts[0] || 0, behind = parts[1] || 0
-      if (behind > 0) {
-        const merge = await this.gitAsync(ahead === 0 ? ['merge', '--ff-only', up] : ['merge', '--no-edit', up], repo, 120000)
-        if (merge.status !== 0) {
-          const conflicted = await this.gitAsync(['diff', '--name-only', '--diff-filter=U'], repo, 10000)
-          const paths = String(conflicted.stdout || '').trim().split('\n').filter(Boolean)
-          await this.gitAsync(['merge', '--abort'], repo, 15000)
-          if (!paths.length) return fail('合并远端变更失败，已中止：' + String(merge.stderr || '').trim())
-          return fail('检测到冲突，已中止合并并保留本地完整副本。请使用 Git 工具比较并解决冲突后再同步。', paths)
-        }
+      const snippets = {}, auto = request.mode === 'pull' ? {} : this.teamAutoFiles()
+      if (request.mode !== 'pull') for (const [id,row] of Object.entries(this.records)) {
+        if (!row.ddl && safeTeamId(id)) snippets['rows/'+id+'.json'] = this.canonicalRow(row,id)
       }
-      const outgoing = await this.gitAsync(['rev-list', '--count', '@{u}..HEAD'], repo, 15000)
-      if (outgoing.status !== 0) return fail('无法计算待上传提交：' + String(outgoing.stderr || '').trim())
-      if ((Number(String(outgoing.stdout || '').trim()) || 0) > 0) {
-        const pushed = await this.gitAsync(['push', 'origin', 'HEAD'], repo, 120000)
-        if (pushed.status !== 0) return fail('上传失败，本地提交仍保留：' + String(pushed.stderr || '').trim())
+      const prior = this.settings.teamAutoBases?.[repo] || {}
+      const engine = teamEngine.run({repo, prior, auto, snippets, request:{...request,selection}},canonicalHash)
+      let reply = engine.next()
+      while (!reply.done) {
+        const op = reply.value
+        let value
+        try { value = op.git ? await this.gitAsync(op.git,repo) : this.teamStep(repo,op) }
+        catch (error) { value = {error:error.message} }
+        reply = engine.next(value)
       }
-      const after = await this.gitAsync(['rev-parse', 'HEAD'], repo, 15000)
-      const afterHash = String(after.stdout || '').trim()
-      const diff = await this.gitAsync(['diff', '--name-only', beforeHash, afterHash], repo, 15000)
-      const changed = diff.status === 0 ? String(diff.stdout || '').split('\n').filter(Boolean).length : 0
-      this.settings.teamLastSync = Date.now()
-      this.saveSettings()
-      return { ok: true, message: changed ? `同步完成，已更新 ${changed} 个团队文件` : '已是最新，无待同步变更', conflict: [], changed }
-    } finally {
-      this.teamSyncing = false
-    }
+      const result = reply.value
+      if (result.ok && !result.review && request.mode !== 'publish') {
+        this.settings.teamSyncTimes = {...this.settings.teamSyncTimes,[repo]:Date.now()}
+        this.saveSettings()
+      }
+      return result
+    } finally { this.teamSyncing = false }
   }
 
   async teamPublish(d) {
-    if (this.teamSyncing) throw new Error('正在同步，请稍候')
-    const repo = this.teamRepoURL()
-    if (!repo) throw new Error('请先选择团队内容仓库')
-    this.readTeamManifest(repo)
-    const id = String(d.id || '')
-    const old = this.records[id]
-    if (!old) throw new Error('找不到当前个人片段')
-    const clean = await this.gitAsync(['status', '--porcelain=v1', '--untracked-files=normal'], repo, 20000)
-    if (clean.status !== 0 || String(clean.stdout || '').trim()) throw new Error('团队仓库有未提交修改，请先同步或处理仓库后再发布。')
-    const rowsDir = path.join(repo, 'rows')
-    ensureDir(rowsDir)
-    const rel = `rows/${id}.json`
-    const target = path.join(rowsDir, id + '.json')
-    const row = {
-      schemaVersion: 1, id, kind: old.kind, name: old.name, body: old.body,
-      raw: typeof old.raw === 'string' ? old.raw : old.body,
-      ddl: old.ddl === true, time: old.time || 0,
-      ...(Number.isFinite(old.modified) ? { modified: old.modified } : {}),
-    }
-    const data = JSON.stringify(row, null, 2) + '\n'
-    const prior = fs.existsSync(target) ? fs.readFileSync(target) : null
-    if (prior && prior.toString('utf8') === data) {
-      this.emit('teamPublishResult', { ok: true, message: '该片段已在团队仓库中，内容未变化。' })
-      return
-    }
-    fs.writeFileSync(target, data)
-    const rollback = async () => {
-      if (prior) fs.writeFileSync(target, prior)
-      else try { fs.unlinkSync(target) } catch {}
-      await this.gitAsync(['reset', '-q', '--', rel], repo, 15000)
-    }
-    try {
-      const added = await this.gitAsync(['add', '--', rel], repo, 20000)
-      if (added.status !== 0) throw new Error('无法暂存团队片段：' + String(added.stderr || '').trim())
-      const staged = await this.gitAsync(['diff', '--cached', '--quiet', '--', rel], repo, 20000)
-      if (staged.status === 0) {
-        await rollback()
-        this.emit('teamPublishResult', { ok: true, message: '该片段已在团队仓库中，内容未变化。' })
-        return
-      }
-      const commit = await this.gitAsync(['commit', '--only', '-m', 'Publish team item: ' + (old.name || id), '--', rel], repo, 30000)
-      if (commit.status !== 0) throw new Error('无法提交团队片段：' + String(commit.stderr || '').trim())
-    } catch (error) {
-      await rollback()
-      throw error
-    }
-    this.emit('teamPublishResult', { ok: true, message: '已保存到本机团队仓库，点击「立即同步」上传。' })
+    if (!safeTeamId(d.id) || !this.records[d.id]) throw Error('找不到当前个人片段')
+    const result = await this.teamSync([d.id], {mode:'publish'})
+    this.emit('teamPublishResult',result)
     this.emitTeamLoaded()
   }
 
@@ -827,13 +924,17 @@ class Host {
         case 'backups':
           await this.shell.openPath(this.backupsDir)
           break
+        case 'teamConnect':
+          await this.teamConnect(d)
+          break
         case 'teamChoose':
           await this.teamChoose()
           break
         case 'teamSync': {
-          const result = await this.teamSync()
-          this.emit('teamSyncResult', result)
-          this.emitTeamLoaded()
+          const mode = ['pull','confirm'].includes(d.mode) ? d.mode : 'preview'
+          const result = await this.teamSync(d.selection, {mode, management:d.management, remove:d.remove,
+            token:d.token, resolutions:mode==='confirm' ? d.resolutions : {}})
+          this.emit('teamSyncResult',{...result, mode, payload:this.teamPayload()})
           break
         }
         case 'teamReload':

@@ -30,6 +30,7 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 node_modules/.bin/esbuild src/app.js --bundle --minify --outfile="$contents/Resources/app.js"
 cp src/{index.html,style.css,chat.css,library.css,tableIndex.css,explorer.css,lineage.css,tagEditor.css,team.css,Brand.png,Notices.txt} "$contents/Resources/"
+cp desktop/team-engine.cjs "$contents/Resources/"
 swiftc src/main.swift src/Services.swift src/Team.swift -o "$contents/MacOS/QueryShelf"
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -37,8 +38,8 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>QueryShelf</string>
 <key>CFBundleExecutable</key><string>QueryShelf</string>
 <key>CFBundleIdentifier</key><string>local.queryshelf.desktop</string>
-<key>CFBundleVersion</key><string>23</string>
-<key>CFBundleShortVersionString</key><string>4.10.2</string>
+<key>CFBundleVersion</key><string>25</string>
+<key>CFBundleShortVersionString</key><string>4.11.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>QueryMark</string>
 <key>NSHighResolutionCapable</key><true/>

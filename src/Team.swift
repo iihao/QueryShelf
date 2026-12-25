@@ -1,4 +1,5 @@
 import Cocoa
+import JavaScriptCore
 
 private let teamManifestName="queryshelf.team.json"
 
@@ -66,7 +67,7 @@ extension App {
  }
 
  func teamStatus(_ repo:URL)->Row{
-  var state:Row=["git":false,"dirty":0,"branch":"","upstream":"","ahead":0,"behind":0,"lastCommit":"","lastCommitAt":0.0,"lastSync":UserDefaults.standard.double(forKey:"teamLastSync"),"remote":""]
+  var state:Row=["git":false,"dirty":0,"branch":"","upstream":"","ahead":0,"behind":0,"lastCommit":"","lastCommitAt":0.0,"lastSync":UserDefaults.standard.double(forKey:"teamSync."+digest(Data(repo.path.utf8))),"remote":""]
   let inside=runTeamCommand(["rev-parse","--is-inside-work-tree"],cwd:repo,timeout:8)
   guard inside.status==0,teamTrim(inside.stdout)=="true" else{return state}
   state["git"]=true
@@ -90,6 +91,12 @@ extension App {
    let lines=teamTrim(log.stdout).components(separatedBy:"\n")
    if lines.count>=2{state["lastCommit"]=lines[0];state["lastCommitAt"]=(Double(lines[1]) ?? 0)*1000}
    if lines.count>=3{state["lastCommitTitle"]=lines[2]}
+  }
+  let recent=runTeamCommand(["log","-12","--format=%h%x09%ct%x09%an%x09%s"],cwd:repo,timeout:8)
+  state["history"]=recent.stdout.split(separator:"\n").compactMap{line -> Row? in
+   let parts=line.split(separator:"\t",maxSplits:3,omittingEmptySubsequences:false).map(String.init)
+   guard parts.count==4 else{return nil}
+   return ["id":parts[0],"at":(Double(parts[1]) ?? 0)*1000,"author":parts[2],"title":parts[3]]
   }
   return state
  }
@@ -175,7 +182,144 @@ extension App {
 
  func emitTeamLoaded(){emit("teamLoaded",teamPayload())}
 
+ // Data-management content is automatic: DDL feeds data tables and the data
+ // dictionary, and rules, codebooks, bindings and lineage travel with it.
+ // The small hash baseline makes this a three-way merge instead of blindly
+ // overwriting a teammate's newer file with an old personal copy.
+ var teamAutoBaseFile:URL{home.appendingPathComponent("TeamAutoBase.json")}
+ func teamCanonicalRow(_ old:Row,id:String)->Row{
+  var row:Row=["schemaVersion":1,"id":id,"kind":old["kind"] as? String ?? "SQL","name":old["name"] as? String ?? "","body":old["body"] as? String ?? "","raw":old["raw"] as? String ?? (old["body"] as? String ?? ""),"ddl":old["ddl"] as? Bool ?? false,"time":old["time"] ?? 0]
+  if let modified=old["modified"] as? NSNumber{row["modified"]=modified}
+  return row
+ }
+ func teamCanonicalAutoFiles()throws->[String:Any]{
+  var out:[String:Any]=[:]
+  var autoIDs=Set<String>()
+  for (id,r) in records where (r["ddl"] as? Bool)==true{autoIDs.insert(id)}
+  let lineageURL=root.appendingPathComponent(".lineage.json")
+  var lineageRows=[String:Row]()
+  if fm.fileExists(atPath:lineageURL.path){
+   guard let rows=try readTeamJSON(lineageURL,limit:50_000_000)["rows"] as? Row else{throw Failure("个人血缘格式无效")}
+   for (id,value) in rows{
+    guard teamSafeID(id),records[id] != nil,let spec=value as? Row else{continue}
+    lineageRows[id]=spec
+    if records[id] != nil{autoIDs.insert(id)}
+   }
+  }
+  for id in autoIDs.sorted(){
+   guard teamSafeID(id),let r=records[id] else{continue}
+   out["rows/\(id).json"]=teamCanonicalRow(r,id:id)
+  }
+  if fm.fileExists(atPath:rulesURL.path){
+   guard let arr=try JSONSerialization.jsonObject(with:Data(contentsOf:rulesURL)) as? [Row] else{throw Failure("个人口径格式无效")}
+   for r in arr{
+    guard let id=r["id"] as? String,teamSafeID(id),let name=r["name"] as? String,!name.isEmpty,let sql=r["sql"] as? String,!sql.isEmpty else{continue}
+    let entry:Row=["id":id,"name":name,"sql":sql,"aliases":r["aliases"] as? [String] ?? [String](),"note":r["note"] as? String ?? "","enabled":r["enabled"] as? Bool ?? true]
+    out["standards/\(id).json"]=entry
+   }
+  }
+  if fm.fileExists(atPath:enumURL.path){
+   let obj=try readTeamJSON(enumURL,limit:50_000_000)
+   let books=obj["books"] as? [Row] ?? []
+   var bookIDs=Set<String>()
+   for book in books{
+    guard let id=book["id"] as? String,teamSafeID(id),let name=book["name"] as? String,!name.isEmpty,let raw=book["items"] as? [Row] else{continue}
+    let items:[Row]=raw.compactMap{it in
+     guard let value=it["value"] as? String,let label=it["label"] as? String else{return nil}
+     return ["value":value,"label":label]
+    }
+    let entry:Row=["id":id,"name":name,"items":items,"source":book["source"] as? String ?? ""]
+    out["codebooks/\(id).json"]=entry;bookIDs.insert(id)
+   }
+   if let bindings=obj["bindings"] as? Row{
+    for (key,value) in bindings{
+     guard let bookID=value as? String,bookIDs.contains(bookID) else{continue}
+     out["bindings/\(digest(Data(key.utf8))).json"]=["schemaVersion":1,"key":key,"bookId":bookID]
+    }
+   }
+  }
+  for (id,spec) in lineageRows{
+   let entry:Row=["schemaVersion":1,"rowId":id,"upstream":spec["upstream"] as? [String] ?? [String](),"downstream":spec["downstream"] as? [String] ?? [String]()]
+   out["lineage/\(id).json"]=entry
+  }
+  return out
+ }
+ func teamAutoHash(_ obj:Any)->String{
+  guard JSONSerialization.isValidJSONObject(obj),let data=try? JSONSerialization.data(withJSONObject:obj,options:[.sortedKeys]) else{return ""}
+  return digest(data)
+ }
+ func teamAutoBases()->[String:[String:String]]{
+  var out=[String:[String:String]]()
+  guard let data=try? Data(contentsOf:teamAutoBaseFile),let all=try? JSONSerialization.jsonObject(with:data) as? Row else{return out}
+  for (repo,value) in all{
+   guard let map=value as? Row else{continue}
+   var clean=[String:String]();for (path,hash) in map{if let h=hash as? String{clean[path]=h}}
+   out[repo]=clean
+  }
+  return out
+ }
+ func teamConnect(_ d:Row)throws{
+  guard !teamBusy else{throw Failure("正在同步，请稍候")}
+  let create=d["mode"] as? String=="create"
+  let author=teamTrim(d["author"] as? String ?? ""),name=teamTrim(d["name"] as? String ?? "")
+  guard !author.isEmpty,author.count<=60,author.rangeOfCharacter(from:CharacterSet(charactersIn:"<>\n\r"))==nil,
+        !create || (!name.isEmpty && name.count<=80) else{throw Failure("请填写有效的署名和团队名称")}
+  let panel=NSOpenPanel()
+  panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=false
+  panel.treatsFilePackagesAsDirectories=true
+  panel.title=create ? "选择新团队库的共享父目录":"选择共享目录中的 QueryShelf-Team.git"
+  panel.prompt=create ? "创建团队库":"加入团队"
+  guard panel.runModal() == .OK,let url=panel.url else{emit("teamConnectCancelled",[:]);return}
+  let folder=url.resolvingSymlinksInPath().standardizedFileURL
+  let child=folder.appendingPathComponent("QueryShelf-Team.git")
+  let remote=create || fm.fileExists(atPath:child.path) ? child:folder
+  let root=home.appendingPathComponent("Teams")
+  try directory(root)
+  let repo=root.resolvingSymlinksInPath().standardizedFileURL.appendingPathComponent(String(digest(Data(remote.path.utf8)).prefix(24)))
+  teamBusy=true
+  DispatchQueue.global(qos:.userInitiated).async{
+   do{
+    func git(_ args:String...)throws->String{
+     let result=self.runTeamCommand(args,cwd:root)
+     guard result.status==0 else{throw Failure("Git "+args[0]+" 失败，请检查 Git 安装、共享盘连接和目录权限。"+String(result.stderr.prefix(250)))}
+     return teamTrim(result.stdout)
+    }
+    if create{
+     guard !self.fm.fileExists(atPath:remote.path),!self.fm.fileExists(atPath:repo.path) else{throw Failure("团队目录已存在，请加入已有团队或选择新的父目录。")}
+     try self.fm.createDirectory(at:remote,withIntermediateDirectories:false,attributes:[.posixPermissions:0o770])
+     _=try git("init","--bare","--shared=group","--initial-branch=main",remote.path)
+    }else if !self.fm.fileExists(atPath:remote.appendingPathComponent("HEAD").path) || !self.fm.fileExists(atPath:remote.appendingPathComponent("objects").path){
+     throw Failure("请选择团队的共享 Git 目录。已有本地克隆请用「选择团队内容仓库」。")
+    }
+    if !self.fm.fileExists(atPath:repo.path){
+     _=try git("clone","--no-local","--",remote.path,repo.path)
+    }else{
+     guard try git("-C",repo.path,"remote","get-url","origin")==remote.path else{throw Failure("本地克隆的来源已变更，已停止切换")}
+     _=try self.readTeamManifest(repo)
+    }
+    _=try git("-C",repo.path,"config","--local","user.name",author)
+    _=try git("-C",repo.path,"config","--local","user.email","member@queryshelf.invalid")
+    if create{
+     _=try git("-C",repo.path,"symbolic-ref","HEAD","refs/heads/main")
+     let manifest:Row=["format":"queryshelf-team","schemaVersion":1,"teamName":name,"createdAt":ISO8601DateFormatter().string(from:Date())]
+     try JSONSerialization.data(withJSONObject:manifest,options:[.prettyPrinted]).write(to:repo.appendingPathComponent(teamManifestName),options:.withoutOverwriting)
+     _=try git("-C",repo.path,"add","--",teamManifestName)
+     _=try git("-C",repo.path,"commit","-m","Create QueryShelf team")
+     _=try git("-C",repo.path,"push","-u","origin","HEAD:refs/heads/main")
+    }
+    let normalized=repo.resolvingSymlinksInPath().standardizedFileURL
+    _=try self.readTeamManifest(normalized)
+    UserDefaults.standard.set(normalized.path,forKey:"teamRepoPath")
+    let payload=self.teamPayload()
+    DispatchQueue.main.async{self.teamBusy=false;self.emit("teamLoaded",payload)}
+   }catch{
+    DispatchQueue.main.async{self.teamBusy=false;self.emit("teamError",error.localizedDescription)}
+   }
+  }
+ }
+
  func chooseTeamRepo()throws{
+  guard !teamBusy else{throw Failure("正在同步，请稍候")}
   let panel=NSOpenPanel()
   panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=false
   panel.title="选择团队内容仓库";panel.prompt="选择";panel.message="选择本机已克隆的私有团队内容目录，不需要把私有资料复制到 QueryShelf 应用目录。"
@@ -183,116 +327,129 @@ extension App {
   let repo=url.resolvingSymlinksInPath().standardizedFileURL
   _=try readTeamManifest(repo)
   UserDefaults.standard.set(repo.path,forKey:"teamRepoPath")
-  teamConflictPaths=[];teamBusy=false
   emitTeamLoaded()
  }
 
- func startTeamSync()throws{
+ func teamStep(_ repo:URL,_ op:Row)throws->Row{
+  if let args=op["git"] as? [String]{
+   let result=runTeamCommand(args,cwd:repo)
+   return ["status":result.status,"stdout":result.stdout,"stderr":result.stderr]
+  }
+  if let base=op["base"] as? [String:String]{
+   var all=teamAutoBases();all[repo.path]=base
+   try JSONSerialization.data(withJSONObject:all,options:[.sortedKeys]).write(to:teamAutoBaseFile,options:.atomic)
+   return [:]
+  }
+  if op["snapshot"] as? Bool==true{
+   _=try readTeamManifest(repo)
+   var files=[String:String]()
+   for dir in ["rows","standards","codebooks","bindings","lineage"]{
+    let folder=repo.appendingPathComponent(dir)
+    guard fm.fileExists(atPath:folder.path) else{continue}
+    guard folder.resolvingSymlinksInPath().path==folder.path else{throw Failure("团队目录包含链接")}
+    for file in try fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil) where file.pathExtension=="json"{
+     _=try readTeamJSON(file)
+     files[dir+"/"+file.lastPathComponent]=try String(contentsOf:file,encoding:.utf8)
+    }
+   }
+   return ["files":files]
+  }
+  guard let path=op["path"] as? String,path.range(of:"^(rows|lineage|standards|bindings|codebooks)/[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}[.]json$",options:.regularExpression) != nil else{throw Failure("无效的共享路径")}
+  let file=repo.appendingPathComponent(path),dir=file.deletingLastPathComponent()
+  try fm.createDirectory(at:dir,withIntermediateDirectories:true)
+  guard dir.resolvingSymlinksInPath().path==dir.path,file.resolvingSymlinksInPath().path==file.path else{throw Failure("团队文件路径包含链接")}
+  let prior=fm.fileExists(atPath:file.path) ? try String(contentsOf:file,encoding:.utf8):nil
+  guard prior==op["before"] as? String else{throw Failure("文件已变化，请重新预览 "+path)}
+  if let text=op["after"] as? String{
+   let data=Data(text.utf8)
+   guard data.count<=2_000_000 else{throw Failure("文件超过 2 MB "+path)}
+   try data.write(to:file,options:.atomic)
+  }else if op["after"] is NSNull{try fm.removeItem(at:file)}
+  else{throw Failure("共享内容无效")}
+  return [:]
+ }
+
+ // Execute the bundled planner in an isolated context with no web or file APIs.
+ func performTeamSync(_ repo:URL,input:Row)throws->Row{
+  guard let url=Bundle.main.url(forResource:"team-engine",withExtension:"cjs"),let js=JSContext() else{throw Failure("未找到团队同步组件")}
+  let source=try String(contentsOf:url,encoding:.utf8)
+  let hash:@convention(block) (String)->String={ text in
+   guard let obj=try? JSONSerialization.jsonObject(with:Data(text.utf8)) else{return ""}
+   return self.teamAutoHash(obj)
+  }
+  js.setObject(hash,forKeyedSubscript:"fingerprint" as NSString)
+  js.evaluateScript("var module={};\n"+source+"""
+
+  let engine;
+  function advance(json) {
+    const data=JSON.parse(json)
+    if(!engine) engine=module.exports.run(data,obj=>fingerprint(JSON.stringify(obj)))
+    return JSON.stringify(engine.next(data))
+  }
+  """)
+  guard let advance=js.objectForKeyedSubscript("advance"),js.exception==nil else{throw Failure("无法加载团队同步组件")}
+  var reply=input
+  while true{
+   let text=String(decoding:try JSONSerialization.data(withJSONObject:reply),as:UTF8.self)
+   guard let raw=advance.call(withArguments:[text])?.toString(),js.exception==nil,
+         let step=try JSONSerialization.jsonObject(with:Data(raw.utf8)) as? Row,let op=step["value"] as? Row else{throw Failure("同步组件返回格式无效")}
+   if step["done"] as? Bool==true{return op}
+   do{reply=try teamStep(repo,op)}catch{reply=["error":error.localizedDescription]}
+  }
+ }
+
+ func startTeamSync(_ d:Row)throws{
   guard !teamBusy else{throw Failure("正在同步，请稍候")}
   guard let repo=teamRepoURL() else{throw Failure("请先选择团队内容仓库")}
   _=try readTeamManifest(repo)
+  let publish=d["op"] as? String=="teamPublish"
+  let mode=publish ? "publish" : (["pull","confirm"].contains(d["mode"] as? String ?? "") ? d["mode"] as! String:"preview")
+  var request=d
+  request["mode"]=mode
+  if mode != "confirm"{request.removeValue(forKey:"resolutions")}
+  if publish{
+   guard let id=d["id"] as? String,teamSafeID(id),records[id] != nil else{throw Failure("找不到当前个人片段")}
+   request["selection"]=[id]
+  }
+  // Capture personal records on the UI thread before starting asynchronous Git.
+  var snippets=Row(),auto=Row()
+  if mode != "pull"{
+   auto=try teamCanonicalAutoFiles()
+   for (id,row) in records where teamSafeID(id) && row["ddl"] as? Bool != true{
+    snippets["rows/"+id+".json"]=teamCanonicalRow(row,id:id)
+   }
+  }
+  let input:Row=["repo":repo.path,"auto":auto,"snippets":snippets,"prior":teamAutoBases()[repo.path] ?? [:],"request":request]
   teamBusy=true
   DispatchQueue.global(qos:.userInitiated).async{
-   let result=self.performTeamSync(repo)
+   var result:Row
+   do{result=try self.performTeamSync(repo,input:input)}catch{result=["ok":false,"message":error.localizedDescription]}
+   if result["ok"] as? Bool==true && (mode=="pull" || mode=="confirm"){
+    UserDefaults.standard.set(Date().timeIntervalSince1970*1000,forKey:"teamSync."+digest(Data(repo.path.utf8)))
+   }
+   result["mode"]=mode
+   result["payload"]=self.teamPayload()
+   let response=result
    DispatchQueue.main.async{
     self.teamBusy=false
-    self.emit("teamSyncResult",result)
-    self.emitTeamLoaded()
+    self.emit(publish ? "teamPublishResult":"teamSyncResult",response)
    }
   }
  }
-
- func performTeamSync(_ repo:URL)->Row{
-  func fail(_ message:String,_ conflict:[String]=[])->Row{["ok":false,"message":message,"conflict":conflict]}
-  let dirty=runTeamCommand(["status","--porcelain=v1","--untracked-files=normal"],cwd:repo,timeout:20)
-  if dirty.status != 0{return fail("无法读取团队仓库状态：\(teamTrim(dirty.stderr))")}
-  if !teamTrim(dirty.stdout).isEmpty{return fail("团队仓库有未提交修改，请先提交或处理后再同步。")}
-  let before=runTeamCommand(["rev-parse","HEAD"],cwd:repo,timeout:15)
-  if before.status != 0{return fail("团队仓库还没有提交，请先创建初始提交。")}
-  let beforeHash=teamTrim(before.stdout)
-  let fetched=runTeamCommand(["fetch","--prune","--no-recurse-submodules","origin"],cwd:repo,timeout:120)
-  if fetched.status != 0{return fail("无法连接远端，本地内容仍可使用：\(teamTrim(fetched.stderr))")}
-  let branch=runTeamCommand(["branch","--show-current"],cwd:repo,timeout:10)
-  let branchName=teamTrim(branch.stdout)
-  if branch.status != 0 || branchName.isEmpty{return fail("当前为分离头指针，请在团队仓库切到主分支后再同步。")}
-  let upstream=runTeamCommand(["rev-parse","--abbrev-ref","--symbolic-full-name","@{u}"],cwd:repo,timeout:10)
-  if upstream.status != 0{return fail("当前分支未设置上游分支，请先执行 git branch --set-upstream-to=origin/main。" )}
-  let up=teamTrim(upstream.stdout)
-  let counts=runTeamCommand(["rev-list","--left-right","--count","HEAD...@{u}"],cwd:repo,timeout:15)
-  if counts.status != 0{return fail("无法比较本地与远端版本：\(teamTrim(counts.stderr))")}
-  let parts=teamTrim(counts.stdout).split(whereSeparator:{$0==" " || $0=="\t"}).map{Int($0) ?? 0}
-  let ahead=parts.count>0 ? parts[0] : 0,behind=parts.count>1 ? parts[1] : 0
-  if behind>0{
-   let merge=runTeamCommand(ahead==0 ? ["merge","--ff-only",up] : ["merge","--no-edit",up],cwd:repo,timeout:120)
-   if merge.status != 0{
-    let conflict=runTeamCommand(["diff","--name-only","--diff-filter=U"],cwd:repo,timeout:10)
-    let paths=teamTrim(conflict.stdout).split(separator:"\n",omittingEmptySubsequences:true).map(String.init)
-    _=runTeamCommand(["merge","--abort"],cwd:repo,timeout:15)
-    teamConflictPaths=paths
-    if paths.isEmpty{return fail("合并远端变更失败，已中止：\(teamTrim(merge.stderr))")}
-    return fail("检测到冲突，已中止合并并保留本地完整副本。请使用 Git 工具比较并解决冲突后再同步。",paths)
-   }
-  }
-  let outgoing=runTeamCommand(["rev-list","--count","@{u}..HEAD"],cwd:repo,timeout:15)
-  if outgoing.status != 0{return fail("无法计算待上传提交：\(teamTrim(outgoing.stderr))")}
-  let pushCount=Int(teamTrim(outgoing.stdout)) ?? 0
-  if pushCount>0{
-   let pushed=runTeamCommand(["push","origin","HEAD"],cwd:repo,timeout:120)
-   if pushed.status != 0{return fail("上传失败，本地提交仍保留：\(teamTrim(pushed.stderr))")}
-  }
-  let after=runTeamCommand(["rev-parse","HEAD"],cwd:repo,timeout:15),afterHash=teamTrim(after.stdout)
-  let changed=runTeamCommand(["diff","--name-only",beforeHash,afterHash],cwd:repo,timeout:15)
-  let changedCount=changed.status==0 ? changed.stdout.split(separator:"\n",omittingEmptySubsequences:true).count : 0
-  teamConflictPaths=[]
-  UserDefaults.standard.set(Date().timeIntervalSince1970*1000,forKey:"teamLastSync")
-  let message=changedCount>0 ? "同步完成，已更新 \(changedCount) 个团队文件" : "已是最新，无待同步变更"
-  return ["ok":true,"message":message,"conflict":[String](),"changed":changedCount]
- }
-
  func openTeamFolder()throws{
   guard let repo=teamRepoURL() else{throw Failure("请先选择团队内容仓库")}
   guard fm.fileExists(atPath:repo.path) else{throw Failure("团队仓库目录不存在")}
   NSWorkspace.shared.open(repo)
  }
 
- func publishTeamItem(_ d:Row)throws{
-  guard !teamBusy else{throw Failure("正在同步，请稍候")}
-  guard let repo=teamRepoURL() else{throw Failure("请先选择团队内容仓库")}
-  _=try readTeamManifest(repo)
-  guard let id=d["id"] as? String,teamSafeID(id),let old=records[id] else{throw Failure("找不到当前个人片段")}
-  let status=runTeamCommand(["status","--porcelain=v1","--untracked-files=normal"],cwd:repo,timeout:20)
-  guard status.status==0,teamTrim(status.stdout).isEmpty else{throw Failure("团队仓库有未提交修改，请先同步或处理仓库后再发布。")}
-  let rowsDir=repo.appendingPathComponent("rows")
-  try fm.createDirectory(at:rowsDir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-  let rel="rows/\(id).json", target=rowsDir.appendingPathComponent(id+".json")
-  let prior=fm.fileExists(atPath:target.path) ? try Data(contentsOf:target) : nil
-  var row:Row=["schemaVersion":1,"id":id,"kind":old["kind"]!, "name":old["name"]!,"body":old["body"]!,"raw":old["raw"] ?? old["body"]!,"ddl":old["ddl"] as? Bool ?? false,"time":old["time"] ?? 0]
-  if let modified=old["modified"] as? NSNumber{row["modified"]=modified}
-  let data=try JSONSerialization.data(withJSONObject:row,options:[.prettyPrinted,.sortedKeys])
-  if let prior=prior,prior==data{emit("teamPublishResult",["ok":true,"message":"该片段已在团队仓库中，内容未变化。"]);return}
-  try data.write(to:target,options:.atomic)
-  func rollback(){
-   if let prior=prior{try? prior.write(to:target,options:.atomic)}else{try? fm.removeItem(at:target)}
-   _=runTeamCommand(["reset","-q","--",rel],cwd:repo,timeout:15)
-  }
-  let add=runTeamCommand(["add","--",rel],cwd:repo,timeout:20)
-  if add.status != 0{rollback();throw Failure("无法暂存团队片段：\(teamTrim(add.stderr))")}
-  let staged=runTeamCommand(["diff","--cached","--quiet","--",rel],cwd:repo,timeout:20)
-  if staged.status == 0{_=runTeamCommand(["reset","-q","--",rel],cwd:repo,timeout:15);emit("teamPublishResult",["ok":true,"message":"该片段已在团队仓库中，内容未变化。"]);return}
-  let message="Publish team item: \(old["name"] as? String ?? id)"
-  let commit=runTeamCommand(["commit","--only","-m",message,"--",rel],cwd:repo,timeout:30)
-  if commit.status != 0{rollback();throw Failure("无法提交团队片段：\(teamTrim(commit.stderr))")}
-  emit("teamPublishResult",["ok":true,"message":"已保存到本机团队仓库，点击「立即同步」上传。" ])
-  emitTeamLoaded()
- }
-
  func teamReceive(_ d:Row){
   switch d["op"] as? String ?? ""{
+  case "teamConnect":do{try teamConnect(d)}catch{emit("teamError",error.localizedDescription)}
   case "teamChoose":do{try chooseTeamRepo()}catch{emit("teamError",error.localizedDescription)}
-  case "teamSync":do{try startTeamSync()}catch{emit("teamError",error.localizedDescription)}
+  case "teamSync":do{try startTeamSync(d)}catch{emit("teamError",error.localizedDescription)}
   case "teamReload":emitTeamLoaded()
   case "teamOpenFolder":do{try openTeamFolder()}catch{emit("teamError",error.localizedDescription)}
-  case "teamPublish":do{try publishTeamItem(d)}catch{emit("teamError",error.localizedDescription)}
+  case "teamPublish":do{try startTeamSync(d)}catch{emit("teamError",error.localizedDescription)}
   default:break
   }
  }

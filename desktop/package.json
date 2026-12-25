@@ -1,7 +1,7 @@
 {
   "name": "queryshelf-windows",
   "productName": "QueryShelf",
-  "version": "4.10.2",
+  "version": "4.11.0",
   "description": "QueryShelf — local-first SQL and metadata workbench",
   "author": "QueryShelf contributors",
   "license": "MIT",
@@ -20,6 +20,7 @@
       "main.cjs",
       "preload.cjs",
       "host.cjs",
+      "team-engine.cjs",
       "prompts.cjs",
       "package.json",
       "dist/**/*"

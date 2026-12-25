@@ -11,7 +11,7 @@ Electron 外壳，复用 `src/` 下的同一套 QueryShelf Web 界面。两条�
 1. 从 GitHub Releases 下载 Windows x64 Setup 安装包并运行。
 2. 首次启动会在 `%APPDATA%\QueryShelf\` 下建立本地资料库。它与 macOS 版使用相同的
    `Library` / `Drafts` / `Backups` 数据布局。
-3. 团队同步默认寻找 `%APPDATA%\QueryShelf\Team`，也可以在「团队同步」里选择已有克隆目录。
+3. 可在「团队同步」创建或加入局域网共享库。共享盘克隆位于 `%APPDATA%\QueryShelf\Teams`。团队同步也会寻找 `%APPDATA%\QueryShelf\Team`，也可以在「团队同步」里选择已有克隆目录。
    Git 同步需要系统已安装 **Git for Windows**，并可在终端中找到 `git`。
 
 Windows 版保留本地优先、离线使用、回收站、版本恢复、团队知识库和 AI 写 SQL。
@@ -21,7 +21,7 @@ API Key 勾选记住时通过 Electron `safeStorage`（Windows DPAPI）保存，
 
 - 模型请求由 Electron 主进程代理，使用非流式 `fetch`；界面仍显示发送/连接/完成阶段并支持中止，但不逐字显示 SQL 流。
 - Windows 版通过 `safeStorage` 加密密钥；macOS 原生版继续使用钥匙串。
-- 团队同步通过 `git fetch` / `git merge` / `git push` 完成；冲突时中止合并并保留本地文件，后续用 Git 工具处理。
+- 支持只拉取、预览变更和逐项确认。两端都已提交的同文件冲突需要用 Git 工具合并。参阅[团队协作指南](team-sync.md)。
 - Windows 安装包使用 Electron 45.8.2；安装包与可执行文件未配置商业代码签名证书，Windows SmartScreen 可能提示未知发布者。
 - Windows 版首次运行不会自动读取 macOS 的 Application Support 数据；需要迁移时请从「版本与恢复 → 导出备份」后复制到 Windows 数据目录，或在新的资料库中导入内容。
 

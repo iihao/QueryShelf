@@ -1,17 +1,25 @@
-# QueryShelf 4.10.2
+# QueryShelf 4.11.0
 
 本地优先的 SQL 与数据管理工具。macOS 使用 Swift/WKWebView 原生外壳（Apple Silicon）；Windows 使用 Electron 外壳，复用同一套 Web 界面与本地数据格式。运行安装包不需要 Node.js，源码构建见下方。
 
 ## 下载安装包
 
-- **macOS（Apple Silicon）**：[QueryShelf-4.10.2-macOS-arm64.dmg](https://github.com/iihao/QueryShelf/releases/download/v4.10.2/QueryShelf-4.10.2-macOS-arm64.dmg)
-- **Windows x64**：[QueryShelf-4.10.2-Windows-x64-Setup.exe](https://github.com/iihao/QueryShelf/releases/download/v4.10.2/QueryShelf-4.10.2-Windows-x64-Setup.exe)
+下方保留 4.10.3 的下载地址。4.11.0 可通过下述命令在本机打包。
+
+- **macOS（Apple Silicon）**：[QueryShelf-4.10.3-macOS-arm64.dmg](https://github.com/iihao/QueryShelf/releases/download/v4.10.3/QueryShelf-4.10.3-macOS-arm64.dmg)
+- **Windows x64**：[QueryShelf-4.10.3-Windows-x64-Setup.exe](https://github.com/iihao/QueryShelf/releases/download/v4.10.3/QueryShelf-4.10.3-Windows-x64-Setup.exe)
 
 安装包当前未配置商业代码签名证书：macOS 首次打开可能需要在 Finder 中右键「打开」，Windows SmartScreen 可能提示未知发布者。Windows 版说明与构建方式见 [docs/windows-shell.md](docs/windows-shell.md)。源码构建：`npm ci`、`npm test`、`bash build.sh ./QueryShelf.app`；安装包构建：`npm run dist:mac` / `npm run dist:win`。
 
-## 4.10 团队同步：公开外壳 + 私有内容库
+## 4.11 团队同步与局域网共享
 
-左侧「团队同步」支持选择本机已克隆的私有团队内容 Git 仓库，默认也会寻找 `~/Library/Application Support/QueryShelf/Team`。每台电脑保留完整本地副本，断网时仍可查看、检索和让 AI 引用团队知识；按下「立即同步」时才与 GitHub 交换 Git 增量。个人 SQL、AI 对话、收藏、标签与密钥不进入团队仓库，真实团队内容也不应放进本开源外壳仓库。首次创建、目录格式、导出脚本、权限与冲突处理见 [docs/team-sync.md](docs/team-sync.md)。
+打开「团队同步」创建或加入局域网共享库。创建人选择共享盘上的父目录，同事选择生成的 `QueryShelf-Team.git`。每人需要安装 Git，读写权限由共享盘或私有 Git 服务管理。已有本地克隆也可以直接选择。
+
+- 点「只拉取」查看同事的更新，不上传个人资料。
+- 在「我的共享」勾选片段，可关闭「同步数据管理」。点「预览同步」核对新增、修改、移除以及本地已有提交，逐项选择冲突处理方式，再确认同步。
+- 「团队资料」可以搜索正文、查看和复制片段，默认隐藏 DDL。「活动记录」显示最近提交和署名。
+
+详见[团队协作与恢复指南](docs/team-sync.md)。
 
 ## 数据血缘图
 
@@ -176,3 +184,7 @@ JSON 格式化改为强制多行展开（2 空格缩进，每个对象字段/数
 ### 4.10.2 Windows 外壳与安装包
 
 新增 Electron Windows 外壳、Windows 菜单、本机资料库/回收站/版本恢复、模型配置与请求、团队 Git 同步，并复用同一套 Web 界面和示例内容。新增 `npm run dist:win`（NSIS x64 安装包）与 `npm run dist:mac`（挂载验证的 macOS DMG）打包脚本；构建说明与已知差异见 [docs/windows-shell.md](docs/windows-shell.md)。
+
+## 4.10.3 数据管理自动同步与片段选择
+
+团队同步改为两类内容：数据血缘、数据表、数据字典、共享码表（含字段绑定）和标准口径在点击「立即同步」时自动收集并提交；普通 SQL、Markdown、HTML、JSON 片段和文件由用户在「团队同步」页选择。团队同步页提供可搜索的片段列表、按类型和状态（待共享 / 已共享 / 本机已修改 / 仅团队）快捷筛选、全选当前结果、取消当前结果、全选待共享、清空选择以及已选数量提示。同步按「自动整理并本地提交 → fetch → 合并远端 → push」执行；数据管理文件使用本地基线识别双边修改，遇到冲突则中止合并并保留本地副本。数据血缘引用的片段作为血缘依据自动带入。团队同步页采用卡片式概览布局，说明文字与首次使用步骤统一收进鼠标悬浮或键盘聚焦提示。macOS Swift 宿主与 Windows Electron 宿主同步实现。

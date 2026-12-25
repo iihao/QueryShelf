@@ -140,3 +140,192 @@ test('desktop host configures a model and handles probe and generation events',a
  await new Promise(resolve=>server.close(resolve))
  fs.rmSync(dataDir,{recursive:true,force:true})
 })
+
+test('desktop host auto-syncs data management and applies quick snippet selection',async()=>{
+ const {dataDir,host}=fixture()
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'queryshelf-desktop-auto-'))
+ const remote=path.join(base,'remote.git'),repo=path.join(base,'repo'),other=path.join(base,'other')
+ const git=(args,cwd=base)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']})
+ git(['init','--bare','--initial-branch=main',remote],base)
+ fs.mkdirSync(repo,{recursive:true});git(['init','-b','main'],repo)
+ git(['config','user.name','Test'],repo);git(['config','user.email','test@example.com'],repo)
+ fs.writeFileSync(path.join(repo,'queryshelf.team.json'),JSON.stringify({format:'queryshelf-team',schemaVersion:1,teamName:'Auto Test'}))
+ git(['add','-A'],repo);git(['commit','-m','init'],repo);git(['remote','add','origin',remote],repo);git(['push','-u','origin','main'],repo)
+ host.settings.teamRepoPath=repo
+ await host.handle({op:'load'})
+ host.records={
+  ddl1:{id:'ddl1',kind:'SQL',name:'表结构',body:'CREATE TABLE demo.t (id INT, status VARCHAR(8));',raw:'CREATE TABLE demo.t (id INT, status VARCHAR(8));',ddl:true,time:1,refs:[],tips:[]},
+  lineageSql:{id:'lineageSql',kind:'SQL',name:'血缘查询',body:'select id from demo.t;',raw:'select id from demo.t;',ddl:false,time:2,refs:[],tips:[]},
+  snippet1:{id:'snippet1',kind:'MD',name:'要共享的文档',body:'# 说明',raw:'# 说明',ddl:false,time:3,refs:[],tips:[]},
+  snippet2:{id:'snippet2',kind:'SQL',name:'未选择的个人 SQL',body:'select 99;',raw:'select 99;',ddl:false,time:4,refs:[],tips:[]},
+ }
+ host.rules=[{id:'rule1',name:'示例口径',sql:'t.status = 1',aliases:['即有效'],note:'',enabled:true}]
+ host.enums={version:2,books:[{id:'book1',name:'状态码',items:[{value:'1',label:'启用'}],source:''}],bindings:{'["demo.t","status"]':'book1'}}
+ host.lineage={version:1,rows:{lineageSql:{upstream:['demo.t'],downstream:['demo.out']}}}
+ let result=await host.teamSync(['snippet1'])
+ assert.equal(result.ok,true)
+ let files=git(['ls-files'],repo).trim().split('\n')
+ assert.ok(files.includes('rows/ddl1.json'))
+ assert.ok(files.includes('rows/lineageSql.json'),'lineage dependency is automatic')
+ assert.ok(files.includes('rows/snippet1.json'),'selected snippet is shared')
+ assert.ok(!files.includes('rows/snippet2.json'),'unselected snippet stays private')
+ assert.ok(files.includes('standards/rule1.json'))
+ assert.ok(files.includes('codebooks/book1.json'))
+ assert.ok(files.includes('lineage/lineageSql.json'))
+ assert.equal(fs.readdirSync(path.join(repo,'bindings')).length,1)
+ const payload=host.teamPayload()
+ assert.equal(payload.rows.length,3)
+ assert.equal(payload.standards.length,1)
+ assert.equal(payload.books.length,1)
+ assert.equal(payload.lineage.lineageSql.upstream[0],'demo.t')
+ // Another member updates a shared standard. Our unchanged personal copy must not overwrite it.
+ git(['clone',remote,other],base)
+ git(['config','user.name','Other'],other);git(['config','user.email','other@example.com'],other)
+ const otherRule=path.join(other,'standards','rule1.json')
+ const changedRule=JSON.parse(fs.readFileSync(otherRule,'utf8'));changedRule.name='团队更新后口径';changedRule.sql='t.status = 2'
+ fs.writeFileSync(otherRule,JSON.stringify(changedRule,null,2)+'\n')
+ git(['add','-A'],other);git(['commit','-m','remote rule'],other);git(['push'],other)
+ result=await host.teamSync([])
+ assert.equal(result.ok,true,result.message)
+ assert.equal(JSON.parse(fs.readFileSync(path.join(repo,'standards','rule1.json'),'utf8')).name,'团队更新后口径')
+ files=git(['ls-files'],repo).trim().split('\n')
+ assert.ok(!files.includes('rows/snippet1.json'),'clearing selection removes the shared snippet')
+ assert.ok(files.includes('rows/ddl1.json'))
+ assert.equal(host.teamPayload().standards[0].name,'团队更新后口径')
+ fs.rmSync(dataDir,{recursive:true,force:true})
+ fs.rmSync(base,{recursive:true,force:true})
+})
+
+test('reviewed sync with two independent clones protects teammates, handles conflicts and rejects stale decisions',async t=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'queryshelf-review-'))
+ t.after(()=>fs.rmSync(base,{recursive:true,force:true}))
+ const remote=path.join(base,'remote.git'),repo=path.join(base,'mine'),other=path.join(base,'other')
+ const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+ git(base,'init','--bare','--initial-branch=main',remote)
+ git(base,'init','-b','main',repo)
+ const config=cwd=>{git(cwd,'config','user.email','tester@example.com');git(cwd,'config','user.name','Test')}
+ config(repo)
+ const write=(cwd,name,value)=>fs.writeFileSync(path.join(cwd,name),JSON.stringify(value,null,2)+'\n')
+ const row=(id,body)=>({id,kind:'SQL',name:id,body,raw:body,time:1,ddl:false,schemaVersion:1})
+ write(repo,'queryshelf.team.json',{format:'queryshelf-team',schemaVersion:1,teamName:'Team'})
+ git(repo,'add','queryshelf.team.json');git(repo,'commit','-m','init')
+ git(repo,'remote','add','origin',remote);git(repo,'push','-u','origin','main')
+ git(base,'clone',remote,other);config(other)
+ const {host,events}=fixture(path.join(base,'home'))
+ fs.mkdirSync(host.dataDir);host.settings.teamRepoPath=repo
+ await host.handle({op:'load'})
+ host.records={a:{...row('a','select 1'),tags:['private'],star:true},private:row('private','select 2')}
+ host.rules=[{id:'r',name:'rule',sql:'private'}]
+ const sync=async(mode,options={})=>{
+  await host.handle({op:'teamSync',mode,selection:['a'],management:false,...options})
+  const [kind,result]=events.at(-1)
+  assert.equal(kind,'teamSyncResult',String(result))
+  return result
+ }
+ const preview=async(options={})=>{
+  const {ok,message,review}=await sync('preview',options)
+  assert.ok(ok,message)
+  return review
+ }
+ const confirm=(review,resolutions={})=>sync('confirm',{token:review.token,resolutions})
+ const peer=(id,sql)=>{
+  git(other,'pull','--ff-only')
+  fs.mkdirSync(path.join(other,'rows'),{recursive:true})
+  write(other,'rows/'+id+'.json',row(id,sql));git(other,'add','rows');git(other,'commit','-m','peer');git(other,'push')
+ }
+ const upstream=id=>JSON.parse(git(remote,'show','main:rows/'+id+'.json'))
+ peer('colleague','select 7')
+ assert.equal((await sync('pull')).ok,true)
+ assert.equal(git(repo,'rev-parse','HEAD'),git(remote,'rev-parse','main'))
+ const plan=await preview()
+ assert.deepEqual(plan.changes.map(c=>c.path),['rows/a.json'])
+ assert.equal(fs.existsSync(path.join(repo,'rows/a.json')),false)
+ assert.equal((await confirm(plan)).ok,true)
+ assert.deepEqual(upstream('a'),row('a','select 1'))
+ assert.equal(upstream('colleague').body,'select 7')
+ assert.deepEqual((await preview({selection:[],remove:['colleague']})).changes,[])
+ peer('a','select 3')
+ assert.equal((await preview()).changes.length,0,'old personal copy must not overwrite another member')
+ host.records.a=row('a','select 4')
+ const conflict=await preview()
+ assert.equal(conflict.changes[0].conflict,true)
+ assert.equal((await confirm(conflict)).ok,false)
+ assert.equal((await confirm(conflict,{'rows/a.json':'team'})).ok,true)
+ assert.equal(host.records.a.body,'select 4')
+ assert.equal(upstream('a').body,'select 3')
+ assert.equal((await preview()).changes.length,0)
+ host.records.a=row('a','select 5')
+ const stale=await preview()
+ peer('a','select 6')
+ assert.equal((await confirm(stale)).ok,false)
+ const newer=await preview()
+ assert.equal(newer.changes[0].conflict,true)
+ assert.equal((await confirm(newer,{'rows/a.json':'local'})).ok,true)
+ assert.equal(upstream('a').body,'select 5')
+ host.records.a=row('a','select 8')
+ const edited=await preview()
+ host.records.a=row('a','select 9')
+ assert.equal((await confirm(edited)).ok,false)
+ assert.equal(upstream('a').body,'select 5')
+ fs.writeFileSync(path.join(repo,'unrelated.txt'),'keep')
+ assert.match((await sync('preview')).message,/未提交/)
+ assert.equal(fs.readFileSync(path.join(repo,'unrelated.txt'),'utf8'),'keep')
+ fs.unlinkSync(path.join(repo,'unrelated.txt'))
+ git(repo,'remote','set-url','origin',path.join(base,'offline.git'))
+ assert.equal((await sync('preview')).ok,false)
+ git(repo,'remote','set-url','origin',remote)
+ assert.equal(git(repo,'status','--porcelain'),'')
+ assert.equal((await confirm(await preview())).ok,true)
+ assert.equal(upstream('a').body,'select 9')
+ assert.equal(upstream('colleague').body,'select 7')
+ const remove={selection:[],remove:['a']}
+ const review=await preview(remove)
+ assert.equal(review.changes[0].action,'remove')
+ assert.equal((await sync('confirm',{...remove,token:review.token})).ok,false)
+ assert.equal(upstream('a').body,'select 9')
+ assert.equal((await sync('confirm',{...remove,token:review.token,resolutions:{'rows/a.json':'local'}})).ok,true)
+ assert.equal(fs.existsSync(path.join(repo,'rows/a.json')),false)
+ assert.equal(upstream('colleague').body,'select 7')
+ const failPlan=await preview()
+ const originalGit=host.gitAsync.bind(host)
+ host.gitAsync=async(args,...rest)=>{
+  if(args[0]!=='commit')return originalGit(args,...rest)
+  fs.writeFileSync(path.join(repo,'external.txt'),'created while syncing')
+  return {status:1,stderr:'simulated failure'}
+ }
+ assert.equal((await confirm(failPlan)).ok,false)
+ assert.equal(fs.existsSync(path.join(repo,'rows/a.json')),false)
+ assert.equal(fs.readFileSync(path.join(repo,'external.txt'),'utf8'),'created while syncing')
+ assert.equal(git(repo,'diff','--cached','--name-only'),'')
+})
+
+test('two colleagues can create and join via a shared folder without uploading their library',async t=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'queryshelf-lan-'))
+ t.after(()=>fs.rmSync(base,{recursive:true,force:true}))
+ const folder=path.join(base,'共享 团队')
+ fs.mkdirSync(folder)
+ const remote=path.join(folder,'QueryShelf-Team.git')
+ async function connect(mode,author,dir){
+  const {host,events}=fixture(path.join(base,author))
+  await host.handle({op:'load'})
+  host.records.mine={id:'mine',kind:'SQL',name:'示例',body:'select 1',time:1,ddl:false}
+  host.dialog.showOpenDialog=async()=>({filePaths:[dir]})
+  await host.handle({op:'teamConnect',mode,author,name:'内网团队'})
+  const [kind,data]=events.at(-1)
+  assert.equal(kind,'teamLoaded',String(data))
+  assert.equal(data.manifest.teamName,'内网团队')
+  assert.equal(data.state.upstream,'origin/main')
+  assert.equal(data.rows.length,0)
+  return {host,events}
+ }
+ const a=await connect('create','甲',folder)
+ const b=await connect('join','乙',remote)
+ assert.notEqual(a.host.teamRepoURL(),b.host.teamRepoURL())
+ assert.equal((await a.host.teamSync(['mine'])).ok,true)
+ assert.equal((await b.host.teamSync([],{mode:'pull'})).ok,true)
+ assert.equal(b.host.teamPayload().rows[0].body,'select 1')
+ assert.equal(b.host.teamPayload().state.history[0].author,'甲')
+ await a.host.handle({op:'teamConnect',mode:'create',name:'二次创建',author:'甲'})
+ assert.equal(a.events.at(-1)[0],'teamError')
+ assert.equal(a.host.teamPayload().manifest.teamName,'内网团队')
+})

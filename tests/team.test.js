@@ -81,6 +81,9 @@ test('team sync page renders loaded content and reports conflicts without cleari
  const team=createTeam({$:()=>null,send:(...args)=>sent.push(args),esc,toast:msg=>toasts.push(msg),icon:n=>`<i data-lucide="${n}"></i>`,onChange:()=>changed++})
  assert.match(team.page(),/选择团队内容仓库/)
  team.receive('teamLoaded',{configured:true,path:'/tmp/team',manifest:{teamName:'示例团队'},state:{branch:'main',upstream:'origin/main',ahead:1,behind:0},rows:[{id:'r1',kind:'SQL',name:'<unsafe>',body:'SELECT 1;',ddl:true,time:1}],standards:[],books:[],bindings:{},lineage:{},problems:[]})
+ team.click({dataset:{team:'tab',key:'browse'}})
+ assert.ok(!team.page().includes('&lt;unsafe&gt;'))
+ team.click({dataset:{team:'include-ddl'}})
  const html=team.page()
  assert.match(html,/示例团队/)
  assert.match(html,/&lt;unsafe&gt;/)
@@ -93,4 +96,109 @@ test('team sync page renders loaded content and reports conflicts without cleari
  assert.match(team.page(),/同步冲突/)
  assert.equal(team.rows().length,1)
  assert.ok(changed>0)
+})
+
+test('team sync page offers quick snippet selection and sends the selection with sync',()=>{
+ const sent=[];let changed=0
+ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+ const localRows=[
+  {id:'sql1',kind:'SQL',name:'已共享 SQL',body:'select 1;',raw:'select 1;',time:3,ddl:false},
+  {id:'doc1',kind:'MD',name:'待共享文档',body:'# 文档',raw:'# 文档',time:2,ddl:false},
+  {id:'ddl1',kind:'SQL',name:'自动数据字典 DDL',body:'CREATE TABLE t (id INT);',raw:'CREATE TABLE t (id INT);',ddl:true,time:1},
+ ]
+ const team=createTeam({$:()=>null,send:(...args)=>sent.push(args),esc,toast:()=>{},icon:n=>`<i data-lucide="${n}"></i>`,localRows:()=>localRows,personalLineage:()=>({}),onChange:()=>changed++})
+ team.receive('teamLoaded',{configured:true,path:'/tmp/team',manifest:{teamName:'测试团队'},state:{},rows:[
+  {id:'sql1',kind:'SQL',name:'已共享 SQL',body:'select 1;',time:3,ddl:false},
+  {id:'ddl1',kind:'SQL',name:'自动数据字典 DDL',body:'CREATE TABLE t (id INT);',time:1,ddl:true},
+ ],standards:[],books:[],bindings:{},lineage:{},problems:[]})
+ let html=team.page('')
+ assert.match(html,/已选 1 \/ 可选 2/)
+ assert.match(html,/共享片段和文件/)
+ assert.match(html,/自动同步的数据管理/)
+ assert.match(html,/data-teampick="sql1"/)
+ assert.match(html,/data-teampick="doc1"/)
+ assert.ok(!html.includes('data-teampick="ddl1"'))
+ team.click({dataset:{teampick:'doc1'}})
+ assert.match(team.page(''),/已选 2 \/ 可选 2/)
+ team.click({dataset:{team:'pick-none'}})
+ assert.match(team.page(''),/已选 0 \/ 可选 2/)
+ team.page('待共享')
+ team.click({dataset:{team:'pick-visible'}})
+ assert.match(team.page(''),/已选 1 \/ 可选 2/)
+ team.click({dataset:{team:'sync'}})
+ const action=sent.at(-1)
+ assert.equal(action[0],'teamSync')
+ assert.deepEqual(action[1].selection,['doc1'])
+ assert.ok(changed>0)
+})
+
+test('team sync page filters snippets by kind and status with quick selection actions',()=>{
+ const sent=[]
+ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+ const localRows=[
+  {id:'sql1',kind:'SQL',name:'已共享查询',body:'select 1;',raw:'select 1;',time:4,ddl:false},
+  {id:'sql2',kind:'SQL',name:'本机改过的查询',body:'select 2;',raw:'select 2;',time:3,ddl:false},
+  {id:'doc1',kind:'MD',name:'待共享说明',body:'# 新文档',raw:'# 新文档',time:2,ddl:false},
+  {id:'ddl1',kind:'SQL',name:'自动 DDL',body:'CREATE TABLE t (id INT);',raw:'CREATE TABLE t (id INT);',ddl:true,time:1},
+ ]
+ const team=createTeam({$:()=>null,send:(...args)=>sent.push(args),esc,toast:()=>{},icon:n=>`<i data-lucide="${n}"></i>`,localRows:()=>localRows,personalLineage:()=>({}),onChange:()=>{}})
+ team.receive('teamLoaded',{configured:true,path:'/tmp/team',manifest:{teamName:'筛选测试'},state:{},rows:[
+  {id:'sql1',kind:'SQL',name:'已共享查询',body:'select 1;',time:4,ddl:false},
+  {id:'sql2',kind:'SQL',name:'本机改过的查询',body:'select 0;',time:1,ddl:false},
+  {id:'remote1',kind:'SQL',name:'其他成员的查询',body:'select 3;',time:3,ddl:false},
+  {id:'ddl1',kind:'SQL',name:'自动 DDL',body:'CREATE TABLE t (id INT);',time:1,ddl:true},
+ ],standards:[],books:[],bindings:{},lineage:{},problems:[]})
+ let html=team.page('')
+ assert.match(html,/已选 2 \/ 可选 3/)
+ assert.match(html,/data-team="filter-kind" data-kind="SQL"/)
+ assert.match(html,/data-team="filter-status" data-status="changed"/)
+ assert.match(html,/版本不同/)
+ assert.match(html,/仅团队/)
+ team.click({dataset:{team:'filter-kind',kind:'SQL'}})
+ html=team.page('')
+ assert.match(html,/data-teampick="sql1"/)
+ assert.match(html,/data-teampick="sql2"/)
+ assert.doesNotMatch(html,/data-teampick="remote1"/)
+ assert.match(html,/data-teamrow="remote1"/)
+ assert.ok(!html.includes('data-teampick="doc1"'))
+ team.click({dataset:{team:'pick-unvisible'}})
+ assert.match(team.page(''),/已选 0 \/ 可选 3/)
+ team.click({dataset:{team:'pick-pending'}})
+ assert.match(team.page(''),/已选 1 \/ 可选 3/)
+ team.click({dataset:{team:'filter-kind',kind:''}})
+ team.click({dataset:{team:'filter-status',status:'changed'}})
+ html=team.page('')
+ assert.match(html,/data-teampick="sql2"/)
+ assert.ok(!html.includes('data-teampick="sql1"'))
+ team.click({dataset:{team:'pick-visible'}})
+ assert.match(team.page(''),/已选 2 \/ 可选 3/)
+ team.click({dataset:{team:'sync'}})
+ assert.deepEqual(sent.at(-1)[1].selection.slice().sort(),['doc1','sql2'])
+ assert.deepEqual(sent.at(-1)[1].remove,['sql1'])
+ assert.equal(sent.at(-1)[1].mode,'preview')
+})
+
+test('team sync page uses a card layout and moves explanatory copy into hover tooltips',()=>{
+ const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+ const team=createTeam({$:()=>null,send:()=>{},esc,toast:()=>{},icon:n=>`<i data-lucide="${n}"></i>`,localRows:()=>[],personalLineage:()=>({}),onChange:()=>{}})
+ const empty=team.page()
+ assert.match(empty,/class="teamEmptyCard"/)
+ assert.match(empty,/class="teamHelp withText"/)
+ assert.match(empty,/class="teamTip left wide"/)
+ assert.match(empty,/第一次使用/)
+ assert.ok(!empty.includes('<ol>'))
+ assert.ok(!empty.includes('团队内容作为独立的私有 Git 仓库'))
+ team.receive('teamLoaded',{configured:true,path:'/tmp/team',manifest:{teamName:'示例团队'},state:{branch:'main',upstream:'origin/main'},rows:[],standards:[],books:[],bindings:{},lineage:{},problems:[]})
+ const html=team.page('')
+ assert.match(html,/class="teamHead"/)
+ assert.match(html,/class="teamActions"/)
+ assert.match(html,/class="teamAutoBar"/)
+ assert.match(html,/class="teamStats"/)
+ assert.match(html,/class="teamStatusBar"/)
+ assert.match(html,/class="teamPanel"/)
+ assert.match(html,/class="teamHelp withText"/)
+ assert.match(html,/class="teamTip[^"]*"><strong>本地优先/)
+ assert.ok(!html.includes('class="teamLead"'))
+ assert.ok(!html.includes('class="teamHint"'))
+ assert.ok(!html.includes('class="teamMuted"'))
 })

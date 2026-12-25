@@ -99,5 +99,15 @@
 <div class="saveNotice"><small id="filterError" role="alert"></small><button id="deletePin">移除常用筛选</button></div>
 <footer><button id="filterClear">重置条件</button><button id="cancelFilters">取消</button><button class="primary" id="applyFilters">应用筛选</button></footer>
 </dialog>
-<dialog id="teamRowDialog"><div class="heading"><h2 id="teamRowTitle"></h2><button id="teamRowClose">关闭</button></div><p id="teamRowMeta"></p><pre id="teamRowBody"></pre></dialog>
+<dialog id="teamConnectDialog" aria-labelledby="teamConnectTitle">
+<div class="heading"><h2 id="teamConnectTitle">连接团队</h2><button id="teamConnectClose">关闭</button></div>
+<div class="teamTabs"><button data-connect="join">加入团队</button><button data-connect="create">创建团队</button></div>
+<p id="teamConnectHint"></p>
+<label id="teamNameLabel">团队名称<input id="teamCreateName" maxlength="80" placeholder="例如 教务数据组"></label>
+<label>提交署名<input id="teamAuthor" maxlength="60" autocomplete="off" placeholder="同事在活动记录中看到的名字"></label>
+<p>需要本机 Git 和可访问的共享盘。请只使用可信的团队目录，成员读写权限由共享盘管理员设置。</p>
+<p id="teamConnectError" role="alert"></p>
+<footer><button id="teamChooseLocal">已有本地克隆</button><button class="primary" id="teamConnectSubmit">选择共享目录</button></footer>
+</dialog>
+<dialog id="teamRowDialog"><div class="heading"><h2 id="teamRowTitle"></h2><button id="teamRowCopy">复制内容</button><button id="teamRowClose">关闭</button></div><p id="teamRowMeta"></p><pre id="teamRowBody"></pre></dialog>
 <output hidden></output><script src="app.js"></script></body></html>
