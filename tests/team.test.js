@@ -314,3 +314,26 @@ test('direct team edits require confirmation and release the editor on host erro
  assert.deepEqual(await pending,{ok:false,message:'权限不足'})
  assert.ok(team.canClose())
 })
+
+test('team rows can be copied into personal snippets from the preview dialog',()=>{
+ const elements=new Map()
+ const $=selector=>{
+  if(!elements.has(selector))elements.set(selector,{textContent:'',innerHTML:'',hidden:false,disabled:false,open:false,dataset:{},classList:{add(){},remove(){}},showModal(){this.open=true},close(){this.open=false}})
+  return elements.get(selector)
+ }
+ const sent=[]
+ const payload={configured:true,path:'/tmp/team',manifest:{teamName:'Adopt Test'},state:{},rows:[{id:'team-1',kind:'MD',name:'团队说明',body:'# 团队说明',time:1}],standards:[],books:[],bindings:{},lineage:{},problems:[]}
+ let local=[]
+ const team=createTeam({$,send:(op,data)=>sent.push([op,data]),esc:String,toast:()=>{},icon:()=>'',localRows:()=>local,personalLineage:()=>({})})
+ team.receive('teamLoaded',payload)
+ team.click({dataset:{teamrow:'team-1'}})
+ const adopt=elements.get('#teamRowAdopt')
+ assert.equal(adopt.hidden,false)
+ assert.equal(elements.get('#teamRowDialog').open,true)
+ adopt.onclick()
+ assert.equal(elements.get('#teamRowDialog').open,false)
+ assert.deepEqual(sent.at(-1),['save',{row:{kind:'MD',name:'团队说明',body:'# 团队说明',raw:'# 团队说明',ddl:false}}])
+ local=[{id:'team-1'}]
+ team.click({dataset:{teamrow:'team-1'}})
+ assert.equal(adopt.hidden,true)
+})

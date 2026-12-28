@@ -13,6 +13,17 @@ const pairList=x=>[...new Set(list(x).map(v=>String(v||'').trim()).filter(Boolea
 export function normalizeTeamPayload(raw){
  const data=raw&&typeof raw==='object'?raw:{}
  if(!data.configured)return {configured:false,path:data.path||'',manifest:{},state:{},rows:[],standards:[],books:[],bindings:{},lineage:{},problems:list(data.problems)}
+ if(data.state?.cloud&&data.cloudFiles){
+  const groups={rows:[],standards:[],books:[],bindings:{},lineage:{}}
+  for(const [path,row] of Object.entries(data.cloudFiles)){
+   const type=path.split('/')[0]
+   if(type==='bindings')groups.bindings[row.key]=row.bookId
+   if(type==='lineage')groups.lineage[row.rowId]=row
+   if(type==='codebooks')groups.books.push(row)
+   if(type==='rows'||type==='standards')groups[type].push(row)
+  }
+  return normalizeTeamPayload({...data,...groups,cloudFiles:null})
+ }
  const rows=[],standards=[],books=[],lineage={},problems=list(data.problems).filter(Boolean)
  for(const source of list(data.rows)){
   if(!source||typeof source!=='object'||!safeId(source.id)||!isText(source.name)||!kinds.has(source.kind))continue

@@ -17,14 +17,17 @@ SHA-256 校验值见 [v4.11.0 Releases](https://github.com/iihao/QueryShelf/rele
 
 安装包当前未配置商业代码签名证书：macOS 首次打开可能需要在 Finder 中右键「打开」，Windows SmartScreen 可能提示未知发布者。Windows 版说明与构建方式见 [docs/windows-shell.md](docs/windows-shell.md)。源码构建：`npm ci`、`npm test`、`bash build.sh ./QueryShelf.app`；安装包构建：`npm run dist:mac` / `npm run dist:win`。
 
-## 4.11 团队同步：局域网共享与 GitHub 私有仓库
+## 团队同步
 
-打开「团队同步」连接团队库，可以先选择存放位置：
+**当前主分支已内置 GitHub 登录。** 请使用包含此功能的新构建。上方 v4.11.0 安装包早于这次改动。
 
-- **局域网共享盘**：创建人点「创建团队」，选择共享盘父目录，程序生成 `QueryShelf-Team.git`；同事点「加入团队」选择同一目录。读写权限由共享盘目录权限控制。
-- **GitHub 私有仓库**需要 GitHub CLI。运行 `gh auth login` 并配置 Git 凭据后，在「连接 GitHub」填写已初始化的私有内容库地址，选择 SSH 或 HTTPS，验证后即可使用。已有本地克隆可以继续使用。建库和成员配置见[团队协作指南](docs/team-sync.md)。
+1. 接受管理员发来的私有仓库邀请。打开「团队同步 → 连接 GitHub → 使用 GitHub 登录」。已有团队可以从「切换团队」进入。
+2. 点「复制验证码并打开 GitHub」，在浏览器粘贴验证码，核对应用名 **QueryShelf Team Sync** 并授权。
+3. 回到 QueryShelf，选择团队私有库，点「连接团队」。连接只会下载资料。日常同步无需安装 Git、GitHub CLI 或配置 SSH。
 
-两种方式都需要本机安装 Git。日常用法一致：
+管理员首次使用时将 [QueryShelf Team Sync](https://github.com/apps/queryshelf-team-sync) 安装到指定的私有内容库。成员无需为自己的账号另外安装应用。原来的局域网共享盘和本机 Git 路径仍可使用，详见[团队协作指南](docs/team-sync.md)。
+
+### 日常使用
 
 - 点「只拉取」获取团队新提交，不上传个人资料。
 - 在「我的共享」勾选片段，可关闭「同步数据管理」。点「预览同步」核对新增、修改、移除以及本地已有提交，逐项选择冲突处理方式，再确认同步；确认后推送到团队仓库。

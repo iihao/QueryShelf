@@ -1,5 +1,6 @@
 'use strict'
 
+const {CloudHost} = require('./cloud-host.cjs')
 const teamEngine = require('./team-engine.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -33,6 +34,7 @@ const ERROR_KINDS = {
   teamOpenFolder: 'teamError',
   teamPublish: 'teamError',
   teamWrite: 'teamError',
+  teamCloud: 'teamCloudError',
 }
 
 const ensureDir = dir => fs.mkdirSync(dir, { recursive: true })
@@ -192,6 +194,7 @@ function execFileP(file, args, options = {}) {
 class Host {
   constructor({ dataDir, emit, dialog, shell, clipboard, encryption, gitBinary, platform = process.platform }) {
     this.dataDir = dataDir
+    this.cloud = new CloudHost(this,canonicalHash,readJSON,writeJSON)
     this.emit = emit
     this.dialog = dialog
     this.shell = shell
@@ -622,6 +625,11 @@ class Host {
     const repo = this.teamRepoURL()
     if (!repo) return { configured: false }
     try {
+      if (this.cloud.active(repo)) {
+        const cache=this.cloud.snapshot(repo)
+        if (!cache) throw Error('缓存不存在，请重新连接 GitHub。')
+        return {configured:true,path:repo,manifest:cache.manifest,state:cache.state,cloudFiles:cache.files}
+      }
       const manifest = this.readTeamManifest(repo)
       const rows = [], standards = [], books = []
       const bindings = {}, lineage = {}, problems = []
@@ -778,6 +786,7 @@ class Host {
 
   async runTeamEngine(input) {
     const {repo}=input
+    if (this.cloud.active(repo)) return this.cloud.run(input)
     const engine=teamEngine.run(input,canonicalHash)
     let reply=engine.next()
     while (!reply.done) {
@@ -873,7 +882,7 @@ class Host {
     if (this.teamSyncing) throw Error('正在同步，请稍候')
     const repo = this.teamRepoURL()
     if (!repo) throw Error('请先选择本地克隆目录')
-    this.readTeamManifest(repo)
+    if (!this.cloud.active(repo)) this.readTeamManifest(repo)
     this.teamSyncing = true
     try {
       const readOnly = ['pull','verify'].includes(request.mode)
@@ -883,7 +892,7 @@ class Host {
       }
       const prior = this.settings.teamAutoBases?.[repo] || {}
       const result = await this.runTeamEngine({repo, prior, auto, snippets, request:{...request,selection}})
-      if (result.ok && !result.review && !['publish','verify'].includes(request.mode)) {
+      if (!this.cloud.active(repo) && result.ok && !result.review && !['publish','verify'].includes(request.mode)) {
         this.settings.teamSyncTimes = {...this.settings.teamSyncTimes,[repo]:Date.now()}
         this.saveSettings()
       }
@@ -924,14 +933,14 @@ class Host {
       if (this.teamSyncing) throw Error('正在同步，请稍候')
       const repo = this.teamRepoURL()
       if (!repo) throw Error('请先选择本地克隆目录')
-      this.readTeamManifest(repo)
+      if (!this.cloud.active(repo)) this.readTeamManifest(repo)
       this.teamSyncing = true
       locked = true
       const files = this.teamWriteFiles(d)
       const result = await this.runTeamEngine({repo,prior:{},auto:{},snippets:{},request:{
         mode:'edit',files,message:d.message||'Update team content',head:d.head,repo:d.repo,remote:d.remote
       }})
-      if (result.ok && result.pushed) {
+      if (!this.cloud.active(repo) && result.ok && result.pushed) {
         this.settings.teamSyncTimes = {...(this.settings.teamSyncTimes || {}), [repo]: Date.now()}
         this.saveSettings()
       }
@@ -1064,6 +1073,9 @@ class Host {
           break
         case 'backups':
           await this.shell.openPath(this.backupsDir)
+          break
+        case 'teamCloud':
+          await this.cloud.connect(d)
           break
         case 'teamConnect':
           await this.teamConnect(d)

@@ -11,8 +11,8 @@ Electron 外壳，复用 `src/` 下的同一套 QueryShelf Web 界面。两条�
 1. 从 GitHub Releases 下载 Windows x64 Setup 安装包并运行。
 2. 首次启动会在 `%APPDATA%\QueryShelf\` 下建立本地资料库。它与 macOS 版使用相同的
    `Library` / `Drafts` / `Backups` 数据布局。
-3. 可在「团队同步」创建或加入局域网共享库。共享盘克隆位于 `%APPDATA%\QueryShelf\Teams`。团队同步也会寻找 `%APPDATA%\QueryShelf\Team`，也可以在「团队同步」里选择本地克隆目录。连接 GitHub.com 私有库还需安装 GitHub CLI，运行 `gh auth login` 并配置 Git 凭据。点「连接 GitHub」填写私有库地址，或选择已有克隆。
-   Git 同步需要系统已安装 **Git for Windows**，并可在终端中找到 `git`。
+3. 新构建支持「团队同步 → 连接 GitHub → 使用 GitHub 登录」。在浏览器授权后选择私有库即可，无需命令行工具。离线副本位于 `%APPDATA%\QueryShelf\GitHubTeams`，登录信息通过 Electron safeStorage 加密保存。
+4. 如使用共享盘或本机克隆，请另行安装 Git for Windows。共享盘克隆保存在 `%APPDATA%\QueryShelf\Teams`。应用也能识别 `%APPDATA%\QueryShelf\Team`。通过「本机 Git」连接 GitHub.com 时仍需 GitHub CLI 与 Git 凭据。
 
 Windows 版保留本地优先、离线使用、回收站、版本恢复、团队知识库和 AI 写 SQL。
 API Key 勾选记住时通过 Electron `safeStorage`（Windows DPAPI）保存，不写入资料库。

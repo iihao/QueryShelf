@@ -21,6 +21,8 @@
       "preload.cjs",
       "host.cjs",
       "team-engine.cjs",
+      "github-cloud.cjs",
+      "cloud-host.cjs",
       "prompts.cjs",
       "package.json",
       "dist/**/*"

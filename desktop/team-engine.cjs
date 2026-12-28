@@ -307,4 +307,4 @@ function* run(input, hash) {
     return {ok:true,changed:done.length,downloaded,message:'同步完成，拉取 '+downloaded+' 个文件，本次发布 '+done.length+' 个文件。'}
   } catch (e) { return {ok:false,committed,pushed:false,message:(committed?'本地提交已保留。':'')+(e.message||String(e))} }
 }
-module.exports = {run,plan,resource,githubName}
+module.exports = {run,plan,resource,githubName,validate}

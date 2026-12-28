@@ -103,14 +103,27 @@
 <dialog id="teamConnectDialog" aria-labelledby="teamConnectTitle">
 <div class="heading"><h2 id="teamConnectTitle">连接团队</h2><button id="teamConnectClose">关闭</button></div>
 
-<div class="typeBar teamTabs"><button data-connect="github">GitHub 私有库</button><button data-connect="join">加入共享盘</button><button data-connect="create">创建共享盘库</button></div>
+<div class="typeBar teamTabs"><button data-connect="cloud">GitHub</button><button data-connect="join">加入共享盘</button><button data-connect="create">创建共享盘库</button><button data-connect="github">本机 Git</button></div>
+<div id="teamCloudFields" hidden>
+<p id="cloudStatus" role="status"></p>
+<div id="cloudDevice" hidden>
+<code id="cloudCode"></code>
+<a id="cloudOpen" href="https://github.com/login/device">复制验证码并打开 GitHub ↗</a>
+<small>请在 github.com/login/device 核对应用名 QueryShelf Team Sync。授权后回到这里即可。</small>
+</div>
+<label id="cloudChoices" hidden>团队私有库<select id="cloudRepo"></select></label>
+<details id="cloudLookup" hidden><summary>找不到仓库？</summary>
+<label>私有库地址<input id="cloudUrl" placeholder="https://github.com/组织名/仓库名" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+<button id="cloudFind">核对地址</button></details>
+<button id="cloudLogout" hidden>退出本机登录</button>
+</div>
 <div id="teamGithubFields" hidden>
 <label>GitHub 仓库地址<input id="teamGithubUrl" placeholder="https://github.com/组织名/仓库名" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
 <label>Git 连接方式<select id="teamGithubProtocol"><option value="ssh">SSH</option><option value="https">HTTPS</option></select></label>
 </div>
 <p id="teamConnectHint"></p>
 <label id="teamNameLabel">团队名称<input id="teamCreateName" maxlength="80" placeholder="例如 教务数据组"></label>
-<label>提交署名<input id="teamAuthor" maxlength="60" autocomplete="off" placeholder="同事在活动记录中看到的名字"></label>
+<label id="teamAuthorLabel">提交署名<input id="teamAuthor" maxlength="60" autocomplete="off" placeholder="同事在活动记录中看到的名字"></label>
 <p id="teamRequirements"></p>
 <p id="teamConnectError" role="alert"></p>
 <footer><button id="teamChooseLocal" title="选择已从 GitHub 等远程仓库克隆到本机的团队目录">选择本地克隆目录</button><button class="primary" id="teamConnectSubmit">选择共享目录并加入</button></footer>
@@ -121,5 +134,5 @@
 <p id="teamRemoveText"></p>
 <footer><button id="teamRemoveCancel">取消</button><button class="primary" id="teamRemoveConfirm">移除共享</button></footer>
 </dialog>
-<dialog id="teamRowDialog"><div class="heading"><h2 id="teamRowTitle"></h2><button id="teamRowLineage" hidden>设置上下游</button><button id="teamRowCopy">复制内容</button><button id="teamRowClose">关闭</button></div><p id="teamRowMeta"></p><pre id="teamRowBody"></pre></dialog>
+<dialog id="teamRowDialog"><div class="heading"><h2 id="teamRowTitle"></h2><button id="teamRowLineage" hidden>设置上下游</button><button id="teamRowAdopt" hidden title="复制为我的本地片段，可在全部片段中编辑和打标签">加入我的片段</button><button id="teamRowCopy">复制内容</button><button id="teamRowClose">关闭</button></div><p id="teamRowMeta"></p><pre id="teamRowBody"></pre></dialog>
 <output hidden></output><script src="app.js"></script></body></html>

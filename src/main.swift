@@ -20,6 +20,7 @@ class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigation
  var trashBaseline:Data?
  var trashReady=false
  var teamBusy=false
+ var cloudLogin:Progress?
  var baseline:Data?
  var window:NSWindow!
  var web:WKWebView!
@@ -156,7 +157,7 @@ class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigation
    var next=records
    if ["save","edit","delete","star","tags","restore"].contains(op){try checkIndex()}
    switch op {
-   case "teamConnect","teamChoose","teamSync","teamReload","teamOpenFolder","teamPublish","teamWrite":teamReceive(d)
+   case "teamCloud","teamConnect","teamChoose","teamSync","teamReload","teamOpenFolder","teamPublish","teamWrite":teamReceive(d)
    case "shelfPreferences":
     if let value=d["value"] as? String {UserDefaults.standard.set(value,forKey:"shelfPreferences")}
    case "saveRules":try saveRules(d)

@@ -159,3 +159,17 @@
 #teamWriteContent{line-height:1.65;margin-top:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto;background:var(--sidebar);border-radius:8px;padding:12px;font-size:12px;user-select:text}
 .teamFilters [data-team=remove-shared]:not(:disabled){color:#a53d2e}
 #teamRemoveConfirm{background:#a53d2e}
+#teamConnectDialog [hidden]{display:none!important}
+#teamConnectDialog .teamTabs button{padding:7px 10px;flex:1;white-space:nowrap}
+#cloudDevice{display:grid;gap:12px;padding:16px;background:var(--sidebar);border-radius:10px;text-align:center;margin:8px 0 14px}
+#cloudDevice code{font:600 24px Menlo,Consolas,monospace;letter-spacing:2px;user-select:text}
+#cloudDevice a,#cloudLogout{color:var(--green);font-size:13px;font-weight:600}
+#cloudDevice small{color:var(--secondary);font-size:12px;line-height:1.6}
+#cloudRepo{display:block;width:100%;margin-top:6px;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--sidebar);font-size:14px}
+#cloudLogout{padding:0 0 10px}
+
+#teamConnectDialog[data-mode=cloud] footer{justify-content:flex-end;margin-top:14px}
+#teamConnectDialog #cloudRepo{min-height:36px;color:var(--ink);padding-inline:9px}
+#cloudLookup{font-size:13px;color:var(--secondary);margin-bottom:12px}
+#cloudLookup summary{cursor:pointer;margin-bottom:8px}
+#cloudFind{color:var(--green);border:1px solid var(--line)}

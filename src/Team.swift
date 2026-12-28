@@ -123,6 +123,11 @@ extension App {
  func teamPayload()->Row{
   guard let repo=teamRepoURL() else{return ["configured":false]}
   do{
+   if cloudRepo(repo){
+    let cache=try cloudCache(repo)
+    guard let manifest=cache["manifest"],let state=cache["state"],let files=cache["files"] else{throw Failure("请重新连接 GitHub。")}
+    return ["configured":true,"path":repo.path,"manifest":manifest,"state":state,"cloudFiles":files]
+   }
    let manifest=try readTeamManifest(repo)
    var rows=[Row](),standards=[Row](),books=[Row](),lineage=Row(),bindings=Row(),problems=[String]()
    let rowsDir=repo.appendingPathComponent("rows")
@@ -407,9 +412,17 @@ extension App {
  }
 
  // Execute the bundled planner in an isolated context with no web or file APIs.
- func performTeamSync(_ repo:URL,input:Row)throws->Row{
+ func performTeamSync(_ repo:URL,input:Row,progress:Progress?=nil)throws->Row{
   guard let url=Bundle.main.url(forResource:"team-engine",withExtension:"cjs"),let js=JSContext() else{throw Failure("未找到团队同步组件")}
-  let source=try String(contentsOf:url,encoding:.utf8)
+  var source=try String(contentsOf:url,encoding:.utf8)
+  var transport:GitHubTransport?
+  var start=input
+  if progress != nil || cloudRepo(repo){
+   guard let script=Bundle.main.url(forResource:"github-cloud",withExtension:"cjs") else{throw Failure("未找到 GitHub 同步组件")}
+   source+="\n;const engineCore=module.exports;\n"+(try String(contentsOf:script,encoding:.utf8))+"\n;module.exports=module.exports(engineCore);\n"
+   transport=GitHubTransport(progress)
+   if cloudRepo(repo),fm.fileExists(atPath:repo.appendingPathComponent("snapshot.json").path){start["cache"]=try cloudCache(repo)}
+  }
   let hash:@convention(block) (String)->String={ text in
    guard let obj=try? JSONSerialization.jsonObject(with:Data(text.utf8)) else{return ""}
    return self.teamAutoHash(obj)
@@ -425,13 +438,13 @@ extension App {
   }
   """)
   guard let advance=js.objectForKeyedSubscript("advance"),js.exception==nil else{throw Failure("无法加载团队同步组件")}
-  var reply=input
+  var reply:Any=start
   while true{
    let text=String(decoding:try JSONSerialization.data(withJSONObject:reply),as:UTF8.self)
    guard let raw=advance.call(withArguments:[text])?.toString(),js.exception==nil,
          let step=try JSONSerialization.jsonObject(with:Data(raw.utf8)) as? Row,let op=step["value"] as? Row else{throw Failure("同步组件返回格式无效")}
    if step["done"] as? Bool==true{return op}
-   do{reply=try teamStep(repo,op)}catch{reply=["error":error.localizedDescription]}
+   do{if let transport=transport{reply=try cloudStep(repo,op,transport)}else{reply=try teamStep(repo,op)}}catch{reply=["error":error.localizedDescription]}
   }
  }
 
@@ -456,7 +469,7 @@ extension App {
  func startTeamWrite(_ d:Row)throws{
   guard !teamBusy else{throw Failure("正在同步，请稍候")}
   guard let repo=teamRepoURL() else{throw Failure("请先选择本地克隆目录")}
-  _=try readTeamManifest(repo)
+  if !cloudRepo(repo){_=try readTeamManifest(repo)}
   let files=teamWriteFiles(d)
   let message=d["message"] as? String ?? "Update team content"
   let request:Row=["mode":"edit","files":files,"message":message,"head":d["head"] ?? "","repo":d["repo"] ?? "","remote":d["remote"] ?? ""]
@@ -476,7 +489,7 @@ extension App {
  func startTeamSync(_ d:Row)throws{
   guard !teamBusy else{throw Failure("正在同步，请稍候")}
   guard let repo=teamRepoURL() else{throw Failure("请先选择本地克隆目录")}
-  _=try readTeamManifest(repo)
+  if !cloudRepo(repo){_=try readTeamManifest(repo)}
   let publish=d["op"] as? String=="teamPublish"
   let mode=publish ? "publish" : (["pull","confirm","verify"].contains(d["mode"] as? String ?? "") ? d["mode"] as! String:"preview")
   var request=d
@@ -519,6 +532,7 @@ extension App {
 
  func teamReceive(_ d:Row){
   switch d["op"] as? String ?? ""{
+  case "teamCloud":do{try connectCloud(d)}catch{emit("teamCloudError",error.localizedDescription)}
   case "teamConnect":do{try teamConnect(d)}catch{emit("teamError",error.localizedDescription)}
   case "teamChoose":do{try chooseTeamRepo()}catch{emit("teamError",error.localizedDescription)}
   case "teamSync":do{try startTeamSync(d)}catch{emit("teamError",error.localizedDescription)}
