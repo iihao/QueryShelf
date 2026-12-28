@@ -58,6 +58,20 @@ test('desktop host loads, saves, edits, tags, trashes, restores and restores ver
  fs.rmSync(dataDir,{recursive:true,force:true})
 })
 
+test('desktop host saves multiple imported rows in one batch',async()=>{
+ const {dataDir,events,host}=fixture()
+ await host.handle({op:'load'})
+ await host.handle({op:'saveMany',rows:[{kind:'SQL',name:'导入查询',body:'select 1;'},{kind:'MD',name:'导入说明',body:'# 说明'}]})
+ const batch=events.findLast(([kind])=>kind==='savedBatch')[1]
+ assert.equal(batch.length,2)
+ assert.ok(batch.every(row=>fs.existsSync(host.filePath(row))))
+ assert.equal(Object.keys(host.records).length,2)
+ await host.handle({op:'saveMany',rows:[]})
+ assert.equal(events.at(-1)[0],'error')
+ assert.equal(Object.keys(host.records).length,2)
+ fs.rmSync(dataDir,{recursive:true,force:true})
+})
+
 test('desktop host persists standards, codebooks, lineage and drafts',async()=>{
  const {dataDir,events,host}=fixture()
  await host.handle({op:'load'})
@@ -297,6 +311,45 @@ test('reviewed sync with two independent clones protects teammates, handles conf
  assert.equal(fs.existsSync(path.join(repo,'rows/a.json')),false)
  assert.equal(fs.readFileSync(path.join(repo,'external.txt'),'utf8'),'created while syncing')
  assert.equal(git(repo,'diff','--cached','--name-only'),'')
+})
+
+test('local Git team sync can roll back a pushed version and push a new commit',async t=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'queryshelf-rollback-'))
+ t.after(()=>fs.rmSync(base,{recursive:true,force:true}))
+ const remote=path.join(base,'remote.git'),repo=path.join(base,'repo')
+ const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+ git(base,'init','--bare','--initial-branch=main',remote)
+ git(base,'init','-b','main',repo)
+ git(repo,'config','user.email','tester@example.com');git(repo,'config','user.name','Test')
+ fs.writeFileSync(path.join(repo,'queryshelf.team.json'),JSON.stringify({format:'queryshelf-team',schemaVersion:1,teamName:'Rollback'},null,2)+'\n')
+ git(repo,'add','queryshelf.team.json');git(repo,'commit','-m','init')
+ git(repo,'remote','add','origin',remote);git(repo,'push','-u','origin','main')
+ const {host}=fixture(path.join(base,'home'))
+ host.settings.teamRepoPath=repo
+ await host.handle({op:'load'})
+ const repoPath=host.teamRepoURL()
+ host.records={a:{id:'a',kind:'SQL',name:'A',body:'select 1',raw:'select 1',ddl:false,time:1}}
+ let preview=await host.teamSync(['a'],{mode:'preview',management:false,repo:repoPath,remote})
+ assert.equal(preview.ok,true,preview.message)
+ let done=await host.teamSync(['a'],{mode:'confirm',management:false,repo:repoPath,remote,token:preview.review.token})
+ assert.equal(done.ok,true,done.message)
+ const first=git(repo,'rev-parse','HEAD')
+ host.records.a.body='select 2'
+ host.records.b={id:'b',kind:'MD',name:'B',body:'# B',raw:'# B',ddl:false,time:2}
+ preview=await host.teamSync(['a','b'],{mode:'preview',management:false,repo:repoPath,remote})
+ assert.equal(preview.ok,true,preview.message)
+ done=await host.teamSync(['a','b'],{mode:'confirm',management:false,repo:repoPath,remote,token:preview.review.token})
+ assert.equal(done.ok,true,done.message)
+ const second=git(repo,'rev-parse','HEAD')
+ assert.notEqual(first,second)
+ assert.equal(host.teamPayload().state.history[0].sha,second)
+ assert.ok(host.teamPayload().state.history.some(h=>h.sha===first))
+ const rolled=await host.teamSync([],{mode:'rollback',target:first,head:git(repo,'rev-parse','--short','HEAD'),repo:repoPath,remote})
+ assert.equal(rolled.ok,true,rolled.message)
+ assert.equal(JSON.parse(git(repo,'show','HEAD:rows/a.json')).body,'select 1')
+ assert.equal(fs.existsSync(path.join(repo,'rows','b.json')),false)
+ assert.equal(git(remote,'rev-parse','refs/heads/main'),git(repo,'rev-parse','HEAD'))
+ assert.match(git(repo,'log','-1','--format=%s'),/Rollback team content/)
 })
 
 test('two colleagues can create and join via a shared folder without uploading their library',async t=>{

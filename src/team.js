@@ -8,7 +8,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
  let cloud
  let payload=normalizeTeamPayload(null),busy=false,message='',error='',conflict=[]
  let selection=new Set(),selectionDirty=false,pickKind='',pickStatus='',query=''
- let showRepo=false,tabKey='share',includeDDL=false,limit=100,management=true,review=null,choices={},initial=new Set(),writeReply=null,pendingRemove=new Set(),removeTarget=[]
+ let showRepo=false,tabKey='share',includeDDL=false,limit=100,management=true,review=null,choices={},initial=new Set(),writeReply=null,pendingRemove=new Set(),removeTarget=[],rollbackTarget=null,browsePicks=new Set()
  function emitChange(refresh=false){try{onChange?.(refresh)}catch(e){setTimeout(()=>{throw e})}}
  function sharedSnippetIds(){return new Set(payload.rows.filter(r=>!r.ddl).map(r=>r.id))}
  function autoLineageIds(){
@@ -156,15 +156,50 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
  }
  function activity(q){
   const items=(payload.state.history||[]).filter(x=>[x.id,x.author,x.title].join(' ').toLowerCase().includes(q))
-  const rows=items.map(x=>'<div class="teamEvent"><time>'+esc(fmt(x.at))+'</time><span title="'+esc(x.author)+'">'+esc(x.author)+'</span><span title="'+esc(x.title)+'">'+esc(x.title)+'</span><code>'+esc(x.id)+'</code></div>').join('')
-  return '<div class="teamHistory"><div class="teamListHead"><span>提交时间</span><span>提交人</span><span>提交说明</span><span>版本</span></div>'+(rows||'<p class="teamEmptyRow">没有匹配的提交</p>')+'</div>'
+  const rows=items.map(x=>{
+   const sha=x.sha||x.id
+   const current=x.id===payload.state.lastCommit||(!!payload.state.revision&&sha===payload.state.revision)
+   const action=current?'<span class="teamEventCurrent">当前</span>':'<button data-team="rollback" data-target="'+esc(sha)+'" title="将团队资料恢复到这次提交时的内容，并创建新的回滚提交">回滚</button>'
+   return '<div class="teamEvent"><time>'+esc(fmt(x.at))+'</time><span title="'+esc(x.author)+'">'+esc(x.author)+'</span><span title="'+esc(x.title)+'">'+esc(x.title)+'</span><code>'+esc(x.id)+'</code>'+action+'</div>'
+  }).join('')
+  return '<div class="teamHistory"><div class="teamListHead"><span>提交时间</span><span>提交人</span><span>提交说明</span><span>版本</span><span>操作</span></div>'+(rows||'<p class="teamEmptyRow">没有匹配的提交</p>')+'</div>'
  }
- function libraryPanel(q){
-  const items=payload.rows.filter(r=>(includeDDL||!r.ddl)&&(
+ function startRollback(target){
+  if(!payload.configured||busy||!target)return
+  busy=true;error='';conflict=[]
+  message='正在回滚团队资料并推送到远端…'
+  emitChange()
+  send('teamSync',{mode:'rollback',target:target.sha||target.id,head:payload.state.revision||payload.state.lastCommit||'',remote:payload.state.remote||'',repo:payload.path})
+ }
+ function libraryItems(q){
+  return payload.rows.filter(r=>(includeDDL||!r.ddl)&&(
    matchesQuery(r,q)||r.body.toLowerCase().includes(q)||r.raw.toLowerCase().includes(q)))
    .sort((a,b)=>(b.modified||b.time)-(a.modified||a.time))
-  const list=items.slice(0,limit).map(r=>'<button class="teamRowLink" data-teamrow="'+esc(r.id)+'" title="'+esc(r.name)+'">'+fileName(r)+icon('chevron-right')+'</button>').join('')
-  return '<div class="teamRows"><div class="teamListHead"><span>片段名称 · '+items.length+'</span><span>最近修改</span></div>'+
+ }
+ function libraryPanel(q){
+  const items=libraryItems(q)
+  const local=localRowMap()
+  const selectable=items.filter(r=>!local.has(r.id))
+  const currentPicked=selectable.filter(r=>browsePicks.has(r.id)).length
+  const allCurrent=selectable.length>0&&currentPicked===selectable.length
+  const pickedCount=[...browsePicks].filter(id=>payload.rows.some(r=>r.id===id)&&!local.has(id)).length
+  const toolbar='<div class="tableFilters teamFilters teamBrowseTools">'+
+   '<button data-team="browse-all"'+(busy||!selectable.length?' disabled':'')+'>'+(allCurrent?'取消当前结果':'全选当前结果')+'</button>'+
+   '<button data-team="browse-none"'+(busy||!pickedCount?' disabled':'')+'>清空选择</button>'+
+   '<button class="primary" data-team="adopt-selected"'+(busy||!pickedCount?' disabled':'')+'>加入我的片段'+(pickedCount?'（'+pickedCount+'）':'')+'</button>'+
+   '<span class="teamSelection" role="status">已选 '+pickedCount+'</span></div>'
+  const headCheck='<button data-team="browse-all" role="checkbox" aria-checked="'+(allCurrent?'true':currentPicked?'mixed':'false')+'" title="'+(allCurrent?'取消当前结果':'全选当前结果')+'" aria-label="'+(allCurrent?'取消当前结果':'全选当前结果')+'"'+(busy||!selectable.length?' disabled':'')+'>'+checkbox(allCurrent?'true':currentPicked?'mixed':false)+'</button>'
+  const list=items.slice(0,limit).map(r=>{
+   const picked=browsePicks.has(r.id)
+   const check=local.has(r.id)
+    ?'<span class="teamRowCheck" title="已在本地片段" aria-hidden="true"></span>'
+    :'<button class="teamRowCheck" data-browsepick="'+esc(r.id)+'" role="checkbox" aria-checked="'+picked+'" title="'+(picked?'取消选择':'选择')+'"'+(busy?' disabled':'')+'>'+checkbox(picked)+'</button>'
+   return '<div class="teamRow'+(picked?' selected':'')+'">'+check+
+    '<button class="teamRowName" data-teamrow="'+esc(r.id)+'" title="'+esc(r.name)+'"><span class="entryTitle teamFileName"><b class="'+esc(r.kind)+'">'+esc(r.kind)+'</b><span>'+esc(r.name)+'</span></span></button>'+
+    '<time>'+esc(fmt(r.modified||r.time))+'</time>'+
+    '<button class="teamRowOpen" data-teamrow="'+esc(r.id)+'" title="查看 '+esc(r.name)+'" aria-label="查看 '+esc(r.name)+'">'+icon('chevron-right')+'</button></div>'
+  }).join('')
+  return toolbar+'<div class="teamRows"><div class="teamListHead">'+headCheck+'<span>片段名称 · '+items.length+'</span><span>最近修改</span><span></span></div>'+
    (list||'<p class="teamEmptyRow">没有匹配的共享片段</p>')+
    (items.length>limit?'<button class="loadMore" data-team="more">显示更多 · 还有 '+(items.length-limit)+' 条</button>':'')+'</div>'
  }
@@ -257,7 +292,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
   if(kind==='teamLoaded'){
    const changed=data?.path!==payload.path
    payload=normalizeTeamPayload(data);busy=false
-   if(changed){showRepo=false;selectionDirty=false;tabKey='share';pickKind='';pickStatus='';management=true;pendingRemove.clear();removeTarget=[]}
+   if(changed){showRepo=false;selectionDirty=false;tabKey='share';pickKind='';pickStatus='';management=true;pendingRemove.clear();removeTarget=[];rollbackTarget=null;browsePicks.clear()}
    message=payload.state.cloud?'已连接 GitHub 私有库 · '+payload.manifest.teamName:data?.github?'已验证 GitHub 私有仓库 '+data.github.name+' · '+(data.github.writable?'账号可读写':'账号只读'):'';error=data?.error||'';conflict=[];review=null;choices={}
    resetSelection(selectionDirty);emitChange(true);return true
   }
@@ -378,6 +413,28 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
     selectionChanged();return true
    }
    if(d.team==='pick-none'){selection.clear();selectionChanged();return true}
+   if(d.browsepick!=null){
+    if(busy||review||localRowMap().has(d.browsepick)||!payload.rows.some(r=>r.id===d.browsepick))return true
+    if(browsePicks.has(d.browsepick))browsePicks.delete(d.browsepick);else browsePicks.add(d.browsepick)
+    emitChange();return true
+   }
+   if(d.team==='browse-all'){
+    if(busy||review)return true
+    const selectable=libraryItems(query).filter(r=>!localRowMap().has(r.id))
+    const all=selectable.length>0&&selectable.every(r=>browsePicks.has(r.id))
+    for(const r of selectable){if(all)browsePicks.delete(r.id);else browsePicks.add(r.id)}
+    emitChange();return true
+   }
+   if(d.team==='browse-none'){if(busy||review)return true;browsePicks.clear();emitChange();return true}
+   if(d.team==='adopt-selected'){
+    if(busy||review)return true
+    const local=localRowMap()
+    const chosen=[...browsePicks].filter(id=>!local.has(id)).map(id=>payload.rows.find(r=>r.id===id)).filter(Boolean).map(personalCopy)
+    if(!chosen.length)return true
+    browsePicks.clear()
+    send('saveMany',{rows:chosen})
+    emitChange();return true
+   }
    if(d.team==='remove-shared'){
     const ids=filterEntries(pickEntries(),query).filter(({r,status})=>['shared','changed'].includes(status)&&selection.has(r.id)).map(({r})=>r.id)
     if(!ids.length)return true
@@ -388,11 +445,21 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
     const dlg=$('#teamRemoveDialog');if(dlg&&!dlg.open)dlg.showModal()
     return true
    }
+   if(d.team==='rollback'){
+    const history=payload.state.history||[]
+    const h=history.find(x=>(x.sha||x.id)===d.target||x.id===d.target)
+    if(!h)return true
+    rollbackTarget=h
+    $('#teamRollbackTitle').textContent='回滚到 '+h.id+'？'
+    $('#teamRollbackText').textContent='将把团队资料恢复到 '+fmt(h.at)+' 由 '+h.author+' 提交的「'+h.title+'」时的内容。应用会创建一个新的回滚提交并推送到远端，不改写已有历史；其他成员下次拉取后生效。若远端已有新提交，会停止并提示先拉取。'
+    const dlg=$('#teamRollbackDialog');if(dlg&&!dlg.open)dlg.showModal()
+    return true
+   }
   }
   return false
  }
  function personalCopy(row){
-  return {kind:row.kind,name:row.name,body:row.body,raw:typeof row.raw==='string'?row.raw:row.body,ddl:row.ddl===true}
+  return {kind:row.kind,name:row.name,body:row.body,raw:typeof row.raw==='string'?row.raw:row.body,ddl:row.ddl===true,refs:[],tips:[]}
  }
  function viewRow(id){
   const row=payload.rows.find(r=>r.id===id);if(!row)return
@@ -475,6 +542,17 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
     for(const id of ids){pendingRemove.add(id);selection.delete(id)}
     selectionChanged()
     preview('preview')
+   }
+  }
+  const rollbackDialog=$('#teamRollbackDialog')
+  if(rollbackDialog){
+   const closeRollback=()=>{rollbackTarget=null;if(rollbackDialog.open)rollbackDialog.close()}
+   $('#teamRollbackCancel').onclick=closeRollback
+   $('#teamRollbackClose').onclick=closeRollback
+   $('#teamRollbackConfirm').onclick=()=>{
+    if(busy||!rollbackTarget)return
+    const h=rollbackTarget;rollbackTarget=null;rollbackDialog.close()
+    startRollback(h)
    }
   }
   const dialog=$('#teamRowDialog');if(!dialog)return

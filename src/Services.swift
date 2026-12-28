@@ -263,6 +263,38 @@ extension App {
   if let groupIndex=groupIndex,let groupTotal=groupTotal,groupIndex>groupTotal{return false}
   return true
  }
+ func saveMany(_ d:Row)throws{
+  guard let list=d["rows"] as? [Row],!list.isEmpty else{throw Failure("没有可保存的片段")}
+  var next=records,created=[Row](),urls=[URL]()
+  for var r in list{
+   guard let k=r["kind"] as? String,["SQL","MD","HTML","JSON"].contains(k),let body=r["body"] as? String,let name=r["name"] as? String,!name.isEmpty else{throw Failure("保存内容格式无效，未保存")}
+   if r["time"]==nil{r["time"]=Date().timeIntervalSince1970*1000}
+   let uid=UUID().uuidString
+   r["id"]=uid
+   let safe=String(name.replacingOccurrences(of:"[^\\p{L}\\p{N}_.-]+",with:"_",options:.regularExpression).prefix(45))
+   r["file"]="\(safe)-\(uid.prefix(8)).\(k.lowercased())"
+   if r["raw"]==nil{r["raw"]=body}
+   if r["refs"]==nil{r["refs"]=[Row]()}
+   if r["tips"]==nil{r["tips"]=[String]()}
+   guard valid(r) else{throw Failure("保存内容格式无效，未保存")}
+   if let tags=r["tags"] as? [String],!tagsOK(tags){throw Failure("标签格式无效，未保存")}
+   created.append(r);next[uid]=r
+  }
+  do{
+   for r in created{
+    let url=file(r)
+    try directory(url.deletingLastPathComponent())
+    try keep(r,"归档")
+    try Data((r["body"] as! String).utf8).write(to:url,options:.withoutOverwriting)
+    urls.append(url)
+   }
+   try commit(next)
+  }catch{
+   for url in urls{try? fm.removeItem(at:url)}
+   throw error
+  }
+  emit("savedBatch",created)
+ }
  func checkIndex()throws{
   let now=fm.fileExists(atPath:index.path) ? try Data(contentsOf:index):nil
   guard now==baseline else{throw Failure("索引已被外部修改，写入已暂停，请备份后重新打开。")}

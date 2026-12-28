@@ -24,7 +24,9 @@ function fixture(t) {
  const log=[],requests=[]
  const repo={id:91,full_name:name,private:true,visibility:'private',default_branch:'main',permissions:{push:true}}
  const author={name:'Alice',date:'2026-01-01T00:00:00Z'}
- const server={head:1,tree:2,files:{'queryshelf.team.json':manifest,[pathA]:fileA},pending:null,conflict:false}
+ const initial={'queryshelf.team.json':manifest,[pathA]:fileA}
+ const server={head:1,tree:2,files:{...initial},pending:null,conflict:false,commitTrees:{1:2},
+  treeFiles:new Map([[2,JSON.parse(JSON.stringify(initial))]]),blobs:{}}
  const make=async()=>{
   const host=new Host({dataDir:dir,emit:(event,data)=>log.push([event,data]),gitBinary:'/no/git',
     encryption:{isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s).toString('base64'),decryptString:s=>Buffer.from(s,'base64').toString()}})
@@ -40,10 +42,17 @@ function fixture(t) {
    if (p.startsWith('/user/installations/1/repositories?'))return response({repositories:[repo,{...repo,id:10,private:false,visibility:'public'}]})
    if (p===base)return response(repo)
    if (p===base+'/commits?sha=main&per_page=12')return response([{sha:sha(server.head),commit:{author,message:'test',tree:{sha:sha(server.tree)}}}])
-   if (p===base+'/git/trees/'+sha(server.tree)+'?recursive=1'){
-    server.blobs={}
-    const tree=Object.entries(server.files).map(([path,obj],i)=>{
-     const id=sha(path==='queryshelf.team.json'?5000:server.tree*100+i)
+   if (method==='GET'&&p.startsWith(base+'/git/commits/')){
+    const n=Number(p.slice((base+'/git/commits/').length)),tree=server.commitTrees[n]
+    if (!tree)return {status:404,data:{message:'Not Found'}}
+    return response({sha:sha(n),tree:{sha:sha(tree)}})
+   }
+   if (p.startsWith(base+'/git/trees/')&&p.endsWith('?recursive=1')){
+    const treeN=Number(p.slice((base+'/git/trees/').length).split('?')[0])
+    const files=server.treeFiles.get(treeN) ?? (treeN===server.tree?server.files:null)
+    if (!files)return {status:404,data:{message:'Not Found'}}
+    const tree=Object.entries(files).map(([path,obj],i)=>{
+     const id=sha(path==='queryshelf.team.json'?5000:treeN*100+i)
      server.blobs[id]=obj==='broken'?'{':JSON.stringify(obj)
      return {path,type:'blob',mode:'100644',size:server.blobs[id].length,sha:id}
     })
@@ -68,6 +77,8 @@ function fixture(t) {
     assert.equal(fields.force,false)
     if (server.conflict)return {status:422,data:{}}
     server.head++;server.tree++;server.files=server.pending
+    server.commitTrees[server.head]=server.tree
+    server.treeFiles.set(server.tree,JSON.parse(JSON.stringify(server.files)))
     return response({object:{sha:fields.sha}})
    }
    assert.fail('Unexpected endpoint '+p)
@@ -175,6 +186,28 @@ test('REST sync publishes one commit only after review, protects stale decisions
  repo.visibility='public'
  assert.equal((await sync('verify')).ok,false)
  assert.equal((await sync('preview')).ok,false)
+})
+
+test('built-in GitHub sync can roll back a pushed change with a new commit',async t=>{
+ const {make,log,server,repo}=fixture(t),host=await make()
+ const target=await connect(host,log)
+ const before=host.teamPayload().state.revision
+ const edit={...target,head:before,files:{[pathA]:{...fileA,body:'select 2'}}}
+ const pushed=await host.teamWrite(edit)
+ assert.equal(pushed.ok,true,pushed.message)
+ assert.equal(server.files[pathA].body,'select 2')
+ const head=host.teamPayload().state.revision
+ assert.notEqual(head,before)
+ repo.permissions.push=false
+ const denied=await host.teamSync([],{...target,mode:'rollback',target:before,head,repo:target.repo,remote})
+ assert.equal(denied.ok,false)
+ assert.equal(server.files[pathA].body,'select 2')
+ repo.permissions.push=true
+ const rolled=await host.teamSync([],{...target,mode:'rollback',target:before,head,repo:target.repo,remote})
+ assert.equal(rolled.ok,true,rolled.message)
+ assert.equal(server.files[pathA].body,'select 1')
+ assert.notEqual(host.teamPayload().state.revision,head)
+ assert.match(host.teamPayload().state.history[0].title,/Rollback team content/)
 })
 
 test('manual private repository lookup validates addresses and refuses public repositories',async t=>{

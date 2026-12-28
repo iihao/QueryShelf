@@ -155,7 +155,7 @@ class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigation
    guard ready else {emit("error","索引未加载，写入已暂停");return}
    let id=d["id"] as? String ?? ""
    var next=records
-   if ["save","edit","delete","star","tags","restore"].contains(op){try checkIndex()}
+   if ["save","saveMany","edit","delete","star","tags","restore"].contains(op){try checkIndex()}
    switch op {
    case "teamCloud","teamConnect","teamChoose","teamSync","teamReload","teamOpenFolder","teamPublish","teamWrite":teamReceive(d)
    case "shelfPreferences":
@@ -212,6 +212,7 @@ class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigation
    case "folder": NSWorkspace.shared.open(root)
    case "show":
     if let r=records[id]{NSWorkspace.shared.activateFileViewerSelecting([file(r)])}
+   case "saveMany":try saveMany(d)
    case "save":
     guard var r=d["row"] as? Row, let k=r["kind"] as? String,["SQL","MD","HTML","JSON"].contains(k),let body=r["body"] as? String,let name=r["name"] as? String,!name.isEmpty else{emit("error","保存内容格式无效，未保存");return}
     if r["time"]==nil{r["time"]=Date().timeIntervalSince1970*1000}

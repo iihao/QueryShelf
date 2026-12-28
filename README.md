@@ -1,25 +1,25 @@
-# QueryShelf 4.11.0
+# QueryShelf 4.12.0
 
 本地优先的 SQL 与数据管理工具。macOS 使用 Swift/WKWebView 原生外壳（Apple Silicon）；Windows 使用 Electron 外壳，复用同一套 Web 界面与本地数据格式。运行安装包不需要 Node.js，源码构建见下方。
 
 ## 在 Windows 上运行本地工程
 
-- 已构建：双击 `dist\electron\win-unpacked\QueryShelf.exe` 即可运行，需保留同目录下的其他文件。要安装到电脑或复制到其他电脑，请使用 `dist\electron\QueryShelf-4.10.2-Windows-x64-Setup.exe`。
+- 已构建：双击 `dist\electron\win-unpacked\QueryShelf.exe` 即可运行，需保留同目录下的其他文件。要安装到电脑或复制到其他电脑，请使用 `dist\electron\QueryShelf-4.12.0-Windows-x64-Setup.exe`。
 - 源码开发：在项目根目录用 Node.js 22.12+ 执行 `npm ci`，然后执行 `npm start`。日常启动只需 `npm start`。第一次启动可能需要下载 Electron。
 - Windows 下使用 Ctrl+V 归档、Ctrl+F 搜索、Ctrl+S 保存编辑、Alt+← 返回。资料保存在 `%APPDATA%\QueryShelf\`，应用左下角「打开本地目录」可查看。
 
 ## 下载安装包
 
-- **macOS（Apple Silicon）**：[QueryShelf-4.11.0-macOS-arm64.dmg](https://github.com/iihao/QueryShelf/releases/download/v4.11.0/QueryShelf-4.11.0-macOS-arm64.dmg)
-- **Windows x64**：[QueryShelf-4.11.0-Windows-x64-Setup.exe](https://github.com/iihao/QueryShelf/releases/download/v4.11.0/QueryShelf-4.11.0-Windows-x64-Setup.exe)
+- **macOS（Apple Silicon）**：[QueryShelf-4.12.0-macOS-arm64.dmg](https://github.com/iihao/QueryShelf/releases/download/v4.12.0/QueryShelf-4.12.0-macOS-arm64.dmg)
+- **Windows x64**：[QueryShelf-4.12.0-Windows-x64-Setup.exe](https://github.com/iihao/QueryShelf/releases/download/v4.12.0/QueryShelf-4.12.0-Windows-x64-Setup.exe)
 
-SHA-256 校验值见 [v4.11.0 Releases](https://github.com/iihao/QueryShelf/releases/tag/v4.11.0) 中的 `.sha256` 与 `SHA256SUMS.txt`。历史版本可在 [Releases](https://github.com/iihao/QueryShelf/releases) 查看。
+SHA-256 校验值见 [v4.12.0 Releases](https://github.com/iihao/QueryShelf/releases/tag/v4.12.0) 中的 `.sha256` 与 `SHA256SUMS.txt`。历史版本可在 [Releases](https://github.com/iihao/QueryShelf/releases) 查看。
 
 安装包当前未配置商业代码签名证书：macOS 首次打开可能需要在 Finder 中右键「打开」，Windows SmartScreen 可能提示未知发布者。Windows 版说明与构建方式见 [docs/windows-shell.md](docs/windows-shell.md)。源码构建：`npm ci`、`npm test`、`bash build.sh ./QueryShelf.app`；安装包构建：`npm run dist:mac` / `npm run dist:win`。
 
 ## 团队同步
 
-**当前主分支已内置 GitHub 登录。** 请使用包含此功能的新构建。上方 v4.11.0 安装包早于这次改动。
+**4.12.0 起内置 GitHub 登录。** 无需安装 Git 或 GitHub CLI。
 
 1. 接受管理员发来的私有仓库邀请。打开「团队同步 → 连接 GitHub → 使用 GitHub 登录」。已有团队可以从「切换团队」进入。
 2. 点「复制验证码并打开 GitHub」，在浏览器粘贴验证码，核对应用名 **QueryShelf Team Sync** 并授权。
@@ -31,7 +31,7 @@ SHA-256 校验值见 [v4.11.0 Releases](https://github.com/iihao/QueryShelf/rele
 
 - 点「只拉取」获取团队新提交，不上传个人资料。
 - 在「我的共享」勾选片段，可关闭「同步数据管理」。点「预览同步」核对新增、修改、移除以及本地已有提交，逐项选择冲突处理方式，再确认同步；确认后推送到团队仓库。
-- 「团队资料」可以搜索正文、查看和复制片段，默认隐藏 DDL。「活动记录」显示最近提交和署名。
+- 「团队资料」可以搜索正文、查看和复制片段，默认隐藏 DDL；打开片段可点「加入我的片段」复制到本地资料库，也可以勾选多条后批量「加入我的片段」。「活动记录」显示最近提交和署名，并可回滚到旧版本（创建新的回滚提交并推送，不改写历史）。
 - 取消勾选会保留团队已有片段。移除时使用「移除共享」并逐项核对。团队口径和手动血缘可单独编辑，确认后推送。
 - 在「仓库详情 → 检查连接」核对 GitHub 私有状态、账号权限、分支和本机文件。
 
@@ -204,3 +204,7 @@ JSON 格式化改为强制多行展开（2 空格缩进，每个对象字段/数
 ## 4.10.3 数据管理自动同步与片段选择
 
 团队同步改为两类内容：数据血缘、数据表、数据字典、共享码表（含字段绑定）和标准口径在点击「立即同步」时自动收集并提交；普通 SQL、Markdown、HTML、JSON 片段和文件由用户在「团队同步」页选择。团队同步页提供可搜索的片段列表、按类型和状态（待共享 / 已共享 / 本机已修改 / 仅团队）快捷筛选、全选当前结果、取消当前结果、全选待共享、清空选择以及已选数量提示。同步按「自动整理并本地提交 → fetch → 合并远端 → push」执行；数据管理文件使用本地基线识别双边修改，遇到冲突则中止合并并保留本地副本。数据血缘引用的片段作为血缘依据自动带入。团队同步页采用卡片式概览布局，说明文字与首次使用步骤统一收进鼠标悬浮或键盘聚焦提示。macOS Swift 宿主与 Windows Electron 宿主同步实现。
+
+## 4.12.0 团队同步与 GitHub 内置登录
+
+团队同步新增内置 GitHub 登录，通过设备验证码授权后选择私有团队仓库，无需安装 Git 或 GitHub CLI；同步使用 GitHub API 校验私有状态、账号权限和仓库版本，禁止强推。团队内容支持直接编辑并推送、增量同步（未选中的共享文件不会被识别为删除，移除使用单独的「移除共享」机制）、团队成员片段「加入我的片段」及批量纳入本地片段。活动记录支持回滚到任意近期版本：创建新的回滚提交并推送到远端，不改写 Git 历史；拉取或合并遇到冲突时会停止并提示人工核对。团队同步页按「我的共享 / 团队资料 / 活动记录」统一布局，仓库详情显示远端来源与离线缓存状态。

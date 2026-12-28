@@ -332,8 +332,61 @@ test('team rows can be copied into personal snippets from the preview dialog',()
  assert.equal(elements.get('#teamRowDialog').open,true)
  adopt.onclick()
  assert.equal(elements.get('#teamRowDialog').open,false)
- assert.deepEqual(sent.at(-1),['save',{row:{kind:'MD',name:'团队说明',body:'# 团队说明',raw:'# 团队说明',ddl:false}}])
+ assert.deepEqual(sent.at(-1),['save',{row:{kind:'MD',name:'团队说明',body:'# 团队说明',raw:'# 团队说明',ddl:false,refs:[],tips:[]}}])
  local=[{id:'team-1'}]
  team.click({dataset:{teamrow:'team-1'}})
  assert.equal(adopt.hidden,true)
+})
+
+test('team activity history marks the current commit and sends rollback after confirmation',()=>{
+ const elements=new Map()
+ const makeElement=()=>({textContent:'',innerHTML:'',hidden:false,disabled:false,open:false,value:'',selectedIndex:0,dataset:{},
+  classList:{add(){},remove(){}},showModal(){this.open=true},close(){this.open=false},addEventListener(){},querySelectorAll(){return[]},querySelector(){return makeElement()},replaceChildren(){}})
+ const $=selector=>{if(!elements.has(selector))elements.set(selector,makeElement());return elements.get(selector)}
+ const sent=[]
+ const now=Date.now()
+ const payload={configured:true,path:'/tmp/team',manifest:{teamName:'Rollback Test'},state:{branch:'main',upstream:'origin/main',remote:'https://github.com/example/team',
+  lastCommit:'bbbbbbb',revision:'b'.repeat(40),history:[
+   {id:'bbbbbbb',sha:'b'.repeat(40),at:now,author:'甲',title:'second change'},
+   {id:'aaaaaaa',sha:'a'.repeat(40),at:now-1000,author:'乙',title:'first change'}
+  ]},rows:[],standards:[],books:[],bindings:{},lineage:{},problems:[]}
+ const team=createTeam({$,send:(op,data)=>sent.push({op,...data}),esc:String,toast:()=>{},icon:()=>''})
+ team.bind()
+ team.receive('teamLoaded',payload)
+ team.click({dataset:{team:'tab',key:'history'}})
+ const html=team.page('')
+ assert.match(html,/data-target="a{40}"/)
+ assert.match(html,/teamEventCurrent/)
+ assert.ok(!html.includes('data-target="'+'b'.repeat(40)+'"'))
+ team.click({dataset:{team:'rollback',target:'a'.repeat(40)}})
+ assert.match(elements.get('#teamRollbackText').textContent,/first change/)
+ assert.equal(elements.get('#teamRollbackDialog').open,true)
+ elements.get('#teamRollbackConfirm').onclick()
+ assert.deepEqual(sent.at(-1),{op:'teamSync',mode:'rollback',target:'a'.repeat(40),head:'b'.repeat(40),remote:'https://github.com/example/team',repo:'/tmp/team'})
+ assert.equal(elements.get('#teamRollbackDialog').open,false)
+})
+
+test('team library can select multiple shared rows and import them in one batch',()=>{
+ const elements=new Map()
+ const $=selector=>{if(!elements.has(selector))elements.set(selector,{textContent:'',innerHTML:'',hidden:false,disabled:false,open:false,dataset:{},classList:{add(){},remove(){}},showModal(){this.open=true},close(){this.open=false}});return elements.get(selector)}
+ const sent=[]
+ const payload={configured:true,path:'/tmp/team',manifest:{teamName:'Batch'},state:{},rows:[
+  {id:'t1',kind:'SQL',name:'团队查询一',body:'select 1;',time:1},
+  {id:'t2',kind:'MD',name:'团队说明二',body:'# 文档',time:2}
+ ],standards:[],books:[],bindings:{},lineage:{},problems:[]}
+ const team=createTeam({$,send:(op,data)=>sent.push({op,...data}),esc:String,toast:()=>{},icon:()=>'',localRows:()=>[{id:'t1'}]})
+ team.receive('teamLoaded',payload)
+ team.click({dataset:{team:'tab',key:'browse'}})
+ let html=team.page('')
+ assert.match(html,/data-team="adopt-selected" disabled/)
+ assert.ok(!html.includes('data-browsepick="t1"'))
+ assert.match(html,/data-browsepick="t2"/)
+ team.click({dataset:{team:'browse-all'}})
+ html=team.page('')
+ assert.match(html,/data-team="adopt-selected"[^>]*>加入我的片段（1）/)
+ assert.match(html,/data-browsepick="t2" role="checkbox" aria-checked="true"/)
+ team.click({dataset:{team:'adopt-selected'}})
+ assert.equal(sent.at(-1).op,'saveMany')
+ assert.deepEqual(sent.at(-1).rows,[{kind:'MD',name:'团队说明二',body:'# 文档',raw:'# 文档',ddl:false,refs:[],tips:[]}])
+ assert.match(team.page(''),/data-team="adopt-selected" disabled/)
 })

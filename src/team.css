@@ -52,17 +52,26 @@
 [aria-checked=true]>.teamCheck,[aria-checked=mixed]>.teamCheck{background:var(--green);border-color:var(--green)}
 .teamFilters.tableFilters{gap:7px;flex-wrap:wrap;padding-bottom:14px}
 .teamFilters.tableFilters button{height:30px;padding:0 6px;color:var(--green)}
+.teamFilters.tableFilters .primary{color:var(--surface);padding:0 12px;border-radius:999px}
 .teamFilters.tableFilters select{min-width:112px;border-radius:7px}
 .teamSelection{white-space:nowrap;padding:0 4px}
 .teamPickList,.teamRows,.teamHistory,.reviewRows{flex:1;overflow:auto;min-height:140px;scroll-padding-top:37px}
-.teamPick,.teamRowLink,.teamEvent,.teamListHead{
+.teamPick,.teamRow,.teamEvent,.teamListHead{
  width:100%;display:grid;align-items:center;text-align:left;gap:12px;padding:0 12px;
  height:46px;font-size:13px;border-bottom:1px solid var(--line);border-radius:0
 }
 .teamPickList{--cols:16px minmax(0,1fr) 124px 100px}
-.teamRows{--cols:minmax(0,1fr) 124px 18px}
-.teamHistory{--cols:114px minmax(80px,1fr) minmax(140px,3fr) 82px}
-.teamPick,.teamRowLink,.teamEvent,.teamListHead{grid-template-columns:var(--cols)}
+.teamRows{--cols:16px minmax(0,1fr) 124px 18px}
+.teamHistory{--cols:114px minmax(80px,1fr) minmax(140px,3fr) 82px 64px}
+.teamPick,.teamRow,.teamEvent,.teamListHead{grid-template-columns:var(--cols)}
+.teamRowCheck,.teamRowName,.teamRowOpen{height:100%;padding:0;border-radius:0;background:transparent;display:flex;align-items:center;min-width:0;text-align:left}
+.teamRowCheck{justify-content:flex-start}
+.teamRowOpen{justify-content:center}
+.teamRowName .teamFileName{width:100%}
+.teamRowCheck:hover,.teamRowName:hover,.teamRowOpen:hover{background:transparent}
+.teamRow:hover{background:var(--soft)}
+.teamRow.selected{background:var(--mint)}
+.teamRow:hover .teamFileName,.teamRow.selected .teamFileName{color:var(--green)}
 .teamListHead{
  position:sticky;top:0;z-index:1;background:var(--sidebar);height:36px;
  font-size:12px;color:var(--muted);font-weight:550;border-top:1px solid var(--line)
@@ -72,12 +81,14 @@
 .teamFileName,.teamFileName span,.teamEvent span,.reviewName>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .teamFileName.entryTitle{font-size:13px;font-weight:500;gap:9px}
 .teamFileName b{flex:none}
-.teamPage time,.teamEvent code,.teamPick>svg,.teamRowLink>svg,.pickState{color:var(--muted);font-size:12px}
+.teamPage time,.teamEvent code,.teamPick>svg,.teamRowOpen svg,.pickState{color:var(--muted);font-size:12px}
 .teamEvent code{user-select:all}
-.teamPick:hover,.teamRowLink:hover,.teamEvent:hover{background:var(--soft)}
+.teamEvent [data-team=rollback]{justify-self:start;height:27px;padding:0 8px;font-size:12px;color:var(--green)}
+.teamEventCurrent{font-size:12px;color:var(--muted)}
+.teamPick:hover,.teamEvent:hover{background:var(--soft)}
 .teamPick[aria-checked=true]{background:var(--mint)}
 .teamPick[aria-checked=true]:hover{background:#dcefe8}
-.teamPick[aria-checked=true] .teamFileName,.teamRowLink:hover .teamFileName,.pickState.shared{color:var(--green)}
+.teamPick[aria-checked=true] .teamFileName,.pickState.shared{color:var(--green)}
 .pickState.changed{color:#965400}
 .teamEmptyRow{padding:50px 0;text-align:center;font-size:13px;color:var(--muted)}
 .teamStart{max-width:560px;width:100%;display:flex;flex-direction:column;align-items:center}
@@ -127,8 +138,8 @@
  .teamFilters.tableFilters{row-gap:7px}
  .teamFilters.tableFilters .teamSelection{margin-left:0}
  .teamPickList{--cols:16px minmax(0,1fr) 84px}
- .teamRows{--cols:minmax(0,1fr) 18px}
- :is(.teamPickList,.teamRows) time,.teamPickList .teamListHead>span:nth-child(3),.teamRows .teamListHead>span:nth-child(2){display:none}
+ .teamRows{--cols:16px minmax(0,1fr) 18px}
+ :is(.teamPickList,.teamRows) time,.teamPickList .teamListHead>span:nth-child(3),.teamRows .teamListHead>span:nth-child(3),.teamRows .teamListHead>span:nth-child(4){display:none}
 }
 
 /* Team dialogs */
@@ -153,9 +164,9 @@
 #ruleTarget:not([hidden]){display:flex;align-items:center;margin-top:12px;font-size:13px}
 #ruleDestination,#teamGithubFields select{margin-left:12px;padding:5px 10px;border:1px solid var(--line);border-radius:7px}
 .teamVerified{display:flex;gap:6px;align-items:center;color:var(--green);font-size:12px;overflow-wrap:anywhere}
-#teamRemoveDialog,#teamWriteDialog{width:min(510px,92vw)}
-#teamRemoveDialog h2,#teamWriteDialog h2{font-size:17px}
-#teamRemoveDialog p,#teamWriteDialog p{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#teamRemoveDialog,#teamWriteDialog,#teamRollbackDialog{width:min(510px,92vw)}
+#teamRemoveDialog h2,#teamWriteDialog h2,#teamRollbackDialog h2{font-size:17px}
+#teamRemoveDialog p,#teamWriteDialog p,#teamRollbackDialog p{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
 #teamWriteContent{line-height:1.65;margin-top:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto;background:var(--sidebar);border-radius:8px;padding:12px;font-size:12px;user-select:text}
 .teamFilters [data-team=remove-shared]:not(:disabled){color:#a53d2e}
 #teamRemoveConfirm{background:#a53d2e}

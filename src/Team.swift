@@ -102,11 +102,11 @@ extension App {
    if lines.count>=2{state["lastCommit"]=lines[0];state["lastCommitAt"]=(Double(lines[1]) ?? 0)*1000}
    if lines.count>=3{state["lastCommitTitle"]=lines[2]}
   }
-  let recent=runTeamCommand(["log","-12","--format=%h%x09%ct%x09%an%x09%s"],cwd:repo,timeout:8)
+  let recent=runTeamCommand(["log","-12","--format=%H%x09%h%x09%ct%x09%an%x09%s"],cwd:repo,timeout:8)
   state["history"]=recent.stdout.split(separator:"\n").compactMap{line -> Row? in
-   let parts=line.split(separator:"\t",maxSplits:3,omittingEmptySubsequences:false).map(String.init)
-   guard parts.count==4 else{return nil}
-   return ["id":parts[0],"at":(Double(parts[1]) ?? 0)*1000,"author":parts[2],"title":parts[3]]
+   let parts=line.split(separator:"\t",maxSplits:4,omittingEmptySubsequences:false).map(String.init)
+   guard parts.count==5 else{return nil}
+   return ["id":parts[1],"sha":parts[0],"at":(Double(parts[2]) ?? 0)*1000,"author":parts[3],"title":parts[4]]
   }
   return state
  }
@@ -491,7 +491,7 @@ extension App {
   guard let repo=teamRepoURL() else{throw Failure("请先选择本地克隆目录")}
   if !cloudRepo(repo){_=try readTeamManifest(repo)}
   let publish=d["op"] as? String=="teamPublish"
-  let mode=publish ? "publish" : (["pull","confirm","verify"].contains(d["mode"] as? String ?? "") ? d["mode"] as! String:"preview")
+  let mode=publish ? "publish" : (["pull","confirm","verify","rollback"].contains(d["mode"] as? String ?? "") ? d["mode"] as! String:"preview")
   var request=d
   request["mode"]=mode
   if mode != "confirm"{request.removeValue(forKey:"resolutions")}
@@ -501,7 +501,7 @@ extension App {
   }
   // Capture personal records on the UI thread before starting asynchronous Git.
   var snippets=Row(),auto=Row()
-  if mode != "pull" && mode != "verify"{
+  if mode != "pull" && mode != "verify" && mode != "rollback"{
    auto=try teamCanonicalAutoFiles()
    for (id,row) in records where teamSafeID(id) && row["ddl"] as? Bool != true{
     snippets["rows/"+id+".json"]=teamCanonicalRow(row,id:id)
@@ -512,7 +512,7 @@ extension App {
   DispatchQueue.global(qos:.userInitiated).async{
    var result:Row
    do{result=try self.performTeamSync(repo,input:input)}catch{result=["ok":false,"message":error.localizedDescription]}
-   if result["ok"] as? Bool==true && (mode=="pull" || mode=="confirm"){
+   if result["ok"] as? Bool==true && (mode=="pull" || mode=="confirm" || mode=="rollback"){
     UserDefaults.standard.set(Date().timeIntervalSince1970*1000,forKey:"teamSync."+digest(Data(repo.path.utf8)))
    }
    result["mode"]=mode

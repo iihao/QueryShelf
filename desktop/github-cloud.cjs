@@ -150,7 +150,7 @@ module.exports = function githubCloud({resource,githubName,validate,plan}) {
       }
       if (['login','start','repos'].includes(r.mode)) return yield* list(api)
       const join=r.mode==='join',edit=r.mode==='edit'
-      if (!['join','verify','pull','preview','confirm','edit'].includes(r.mode)) throw Error('请使用「预览同步」发布资料。')
+      if (!['join','verify','pull','preview','confirm','edit','rollback'].includes(r.mode)) throw Error('请使用「预览同步」发布资料。')
       const old=input.cache
       const name=join?r.name:old?.name
       const id=join?r.id:old?.id
@@ -169,10 +169,10 @@ module.exports = function githubCloud({resource,githubName,validate,plan}) {
       const latest=yield* api(base+'/commits?sha='+encodeURIComponent(branch)+'&per_page=12')
       const version=latest[0],head=oid(version?.sha)
       if (r.mode==='verify') return {ok:true,github,message:'GitHub 私有库 · '+name+(github.writable?' · 账号可读写':' · 账号只读')+(head===old.head?' · 分支一致':' · 有更新，请拉取')}
-      if ((edit||r.mode==='confirm') && (old.head!==head || (edit && r.head!==head))) throw Error(stale)
+      if ((edit||r.mode==='confirm'||r.mode==='rollback') && (!old || old.head!==head || (edit && r.head!==head) || (r.mode==='rollback' && r.head && r.head!==old.head))) throw Error(stale)
       const current=head===old?.head ? {files:old.files,manifest:old.manifest,oids:old.oids,sizes:old.sizes} : yield* snapshot(api,base,version,old,access)
       validate(current.files)
-      const history=latest.map(v=>({id:v.sha.slice(0,12),at:Date.parse(v.commit.author.date)||0,
+      const history=latest.map(v=>({id:v.sha.slice(0,12),sha:v.sha,at:Date.parse(v.commit.author.date)||0,
         author:v.commit.author.name,title:v.commit.message.split('\n')[0]}))
       const state={cloud:true,revision:head,branch,remote,upstream:'GitHub/'+branch,lastCommit:head.slice(0,12),lastCommitAt:history[0].at,lastSync:Date.now(),history}
       const cache={...current,head,state,name,id,prior:old?.prior||{}}
@@ -180,6 +180,53 @@ module.exports = function githubCloud({resource,githubName,validate,plan}) {
       const downloaded=[...paths].filter(p=>old?.oids[p]!==current.oids[p]).length
       if (join||r.mode==='pull'||r.mode==='preview') checked(yield {cache})
       if (join||r.mode==='pull') return {ok:true,github,downloaded,message:'已更新 '+downloaded+' 个文件，未上传个人资料。'}
+      if (r.mode==='rollback') {
+        const target=oid(r.target)
+        const targetCommit=yield* api(base+'/git/commits/'+target)
+        const targetVersion={commit:{tree:{sha:oid(targetCommit.tree?.sha)}}}
+        const targetSnap=yield* snapshot(api,base,targetVersion,null,access)
+        const targetFiles=targetSnap.files
+        validate(targetFiles)
+        const entries=[], final={...current.files}, sizes={...current.sizes}
+        const allPaths=[...new Set([...Object.keys(current.files),...Object.keys(targetFiles)])].sort()
+        for (const path of allPaths) {
+          const want=targetFiles[path], have=current.files[path]
+          if (want===undefined) {
+            if (have===undefined) continue
+            delete final[path]; delete sizes[path]
+            entries.push({path,type:'blob',mode:'100644',sha:null})
+          } else {
+            if (have!==undefined && hash(want)===hash(have)) continue
+            const content=JSON.stringify(want,null,2)+'\n'
+            const size=encodeURIComponent(content).replace(/%../g,'x').length
+            if (size>2000000) throw Error('文件超过 2 MB '+path)
+            final[path]=want; sizes[path]=size
+            entries.push({path,type:'blob',mode:'100644',content})
+          }
+        }
+        if (Object.values(sizes).reduce((total,size)=>total+size,0)>80000000) throw Error('团队资料将超过 80 MB，已停止上传。')
+        validate(final)
+        if (!entries.length) return {ok:true,pushed:false,changed:0,message:'团队内容已在该版本。'}
+        if (!github.writable) throw Error(denied)
+        const tree=yield* api(base+'/git/trees','POST',{base_tree:oid(version.commit.tree.sha),tree:entries})
+        const message='Rollback team content to '+target.slice(0,7)
+        const commit=yield* api(base+'/git/commits','POST',{message,tree:oid(tree.sha),parents:[head]})
+        const sha=oid(commit.sha)
+        const verified=yield* checkRepo()
+        if (!verified.writable||verified.branch!==branch) throw Error(denied)
+        updating=true
+        const ref=yield* api(base+'/git/refs/heads/'+branch.split('/').map(encodeURIComponent).join('/'),'PATCH',{sha,force:false})
+        if (ref.object?.sha!==sha) throw Error(stale)
+        pushed=true
+        cache.head=sha; cache.files=final; cache.sizes=sizes
+        for (const {path} of entries) delete cache.oids[path]
+        state.revision=sha
+        state.lastCommit=sha.slice(0,12)
+        state.lastCommitAt=Date.parse(commit.author.date)||Date.now()
+        state.history=[{id:state.lastCommit,sha,at:state.lastCommitAt,title:message,author:commit.author.name},...history].slice(0,12)
+        checked(yield {cache})
+        return {ok:true,pushed,changed:entries.length,message:'已回滚到 '+target.slice(0,7)+' 并推送。'}
+      }
       const files=current.files
       const {changes,next}=edit ? {changes:[],next:cache.prior} : plan({...input,prior:cache.prior},files,hash)
       if (edit) for (const [path,local] of Object.entries(r.files||{})) {
@@ -228,7 +275,7 @@ module.exports = function githubCloud({resource,githubName,validate,plan}) {
         state.revision=sha
         state.lastCommit=sha.slice(0,12)
         state.lastCommitAt=Date.parse(commit.author.date)||Date.now()
-        state.history=[{id:state.lastCommit,at:state.lastCommitAt,title:message,author:commit.author.name},...history].slice(0,12)
+        state.history=[{id:state.lastCommit,sha,at:state.lastCommitAt,title:message,author:commit.author.name},...history].slice(0,12)
       }
       cache.prior=next
       checked(yield {cache})

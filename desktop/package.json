@@ -1,7 +1,7 @@
 {
   "name": "queryshelf-windows",
   "productName": "QueryShelf",
-  "version": "4.11.0",
+  "version": "4.12.0",
   "description": "QueryShelf — local-first SQL and metadata workbench",
   "author": "QueryShelf contributors",
   "license": "MIT",

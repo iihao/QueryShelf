@@ -280,6 +280,13 @@ window.receive=(kind,data)=>{
   else{select(data);toast(dictionaryEntry(map,data.analysis)?'已归档到数据字典':'已保存到 '+data.kind+' 文件夹')}
   pump()
  }
+ else if(kind==='savedBatch'){
+  const added=Array.isArray(data)?data.filter(r=>r&&r.id):[]
+  if(!added.length){toast('没有保存新片段');return}
+  rows=[...added,...rows].sort((a,b)=>(b.time||0)-(a.time||0))
+  refresh();render()
+  toast('已加入 '+added.length+' 条到我的片段')
+ }
  else{
   if(kind==='error'&&awaitingDelete){
    const {batch}=awaitingDelete;awaitingDelete=null;pending=false

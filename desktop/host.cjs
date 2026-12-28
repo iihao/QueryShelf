@@ -613,10 +613,10 @@ class Host {
       if (lines.length >= 2) { state.lastCommit = lines[0]; state.lastCommitAt = (Number(lines[1]) || 0) * 1000 }
       if (lines.length >= 3) state.lastCommitTitle = lines[2]
     }
-    const logRows = this.gitSync(['log', '-12', '--format=%h%x09%ct%x09%an%x09%s'], repo)
+    const logRows = this.gitSync(['log', '-12', '--format=%H%x09%h%x09%ct%x09%an%x09%s'], repo)
     state.history = String(logRows.stdout||'').trim().split('\n').filter(Boolean).map(line => {
-      const [id, at, author, title] = line.split('\t')
-      return { id, at: Number(at)*1000, author, title }
+      const [sha, id, at, author, ...rest] = line.split('\t')
+      return { id, sha, at: Number(at)*1000, author, title: rest.join('\t') }
     })
     return state
   }
@@ -885,7 +885,7 @@ class Host {
     if (!this.cloud.active(repo)) this.readTeamManifest(repo)
     this.teamSyncing = true
     try {
-      const readOnly = ['pull','verify'].includes(request.mode)
+      const readOnly = ['pull','verify','rollback'].includes(request.mode)
       const snippets = {}, auto = readOnly ? {} : this.teamAutoFiles()
       if (!readOnly) for (const [id,row] of Object.entries(this.records)) {
         if (!row.ddl && safeTeamId(id)) snippets['rows/'+id+'.json'] = this.canonicalRow(row,id)
@@ -1030,6 +1030,9 @@ class Host {
         case 'save':
           this.save(d.row)
           break
+        case 'saveMany':
+          this.saveMany(d.rows)
+          break
         case 'edit':
           this.edit(id, d.row)
           break
@@ -1084,9 +1087,9 @@ class Host {
           await this.teamChoose()
           break
         case 'teamSync': {
-          const mode = ['pull','verify','confirm'].includes(d.mode) ? d.mode : 'preview'
+          const mode = ['pull','verify','confirm','rollback'].includes(d.mode) ? d.mode : 'preview'
           const result = await this.teamSync(d.selection, {mode,remote:d.remote,repo:d.repo,management:d.management, remove:d.remove,
-            token:d.token, resolutions:mode==='confirm' ? d.resolutions : {}})
+            token:d.token, target:d.target, head:d.head, resolutions:mode==='confirm' ? d.resolutions : {}})
           this.emit('teamSyncResult',{...result, mode, payload:this.teamPayload()})
           break
         }
@@ -1139,6 +1142,38 @@ class Host {
       throw error
     }
     this.emit('saved', created)
+  }
+
+  saveMany(rows) {
+    if (!Array.isArray(rows) || !rows.length) throw Error('没有可保存的片段')
+    const next = { ...this.records }
+    const created = [], targets = []
+    try {
+      for (const row of rows) {
+        if (!row || !['SQL', 'MD', 'HTML', 'JSON'].includes(row.kind) || typeof row.body !== 'string' || typeof row.name !== 'string' || !row.name.trim()) {
+          throw Error('保存内容格式无效，未保存')
+        }
+        const uid = crypto.randomUUID()
+        const safe = safeName(row.name)
+        const item = { ...row, id: uid, file: `${safe}-${uid.slice(0, 8)}.${row.kind.toLowerCase()}`, time: row.time || now() }
+        if (!item.raw) item.raw = item.body
+        if (!Array.isArray(item.refs)) item.refs = []
+        if (!Array.isArray(item.tips)) item.tips = []
+        if (!validWindowsName(item.file)) throw Error('文件名无效或过长')
+        const target = this.filePath(item)
+        next[uid] = item; created.push(item); targets.push({ item, target })
+      }
+      for (const { item, target } of targets) {
+        ensureDir(path.dirname(target))
+        this.keep(item, '归档')
+        fs.writeFileSync(target, item.body, { encoding: 'utf8', flag: 'wx' })
+      }
+      this.commitRecords(next)
+    } catch (error) {
+      for (const { target } of targets) { try { fs.unlinkSync(target) } catch {} }
+      throw error
+    }
+    this.emit('savedBatch', created)
   }
 
   edit(id, incoming) {

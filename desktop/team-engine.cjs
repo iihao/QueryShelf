@@ -186,7 +186,7 @@ function* run(input, hash) {
       if (r.remote && r.remote!==origin && !(githubName(r.remote) && githubName(r.remote)===githubName(origin))) throw Error('上游地址发生变化，请重新读取并核对目标团队。')
       const name = githubName(origin)
       if (!name && /github\.com[:/]/i.test(origin)) throw Error('请使用不含凭据的 GitHub HTTPS 或 SSH 仓库地址。')
-      if (name && r.mode!=='pull') github=yield* privateRepo(name,editing)
+      if (name && r.mode!=='pull') github=yield* privateRepo(name,editing||r.mode==='rollback')
       if (r.mode==='verify') {
         if (!github) throw Error('当前上游不是 GitHub.com 仓库。')
         const ref='refs/heads/'+branch
@@ -199,7 +199,7 @@ function* run(input, hash) {
       }
       yield* git('fetch','--prune','--no-recurse-submodules','origin')
       const [ahead,behind] = (yield* git('rev-list','--left-right','--count','HEAD...@{u}')).split(/\s+/).map(Number)
-      if (editing && ahead) throw Error('本机已有待上传提交。请先到团队同步页预览并处理，避免一并上传。')
+      if ((editing||r.mode==='rollback') && ahead) throw Error('本机已有待上传提交。请先到团队同步页预览并处理，避免一并上传。')
       if (behind) {
         const target=yield* git('rev-parse','@{u}')
         const base=ahead ? yield* git('merge-base','HEAD',target) : head
@@ -235,6 +235,32 @@ function* run(input, hash) {
         outgoing = (yield* git('log','--format=%h %an · %s','@{u}..HEAD')).split('\n').filter(Boolean)
         pending = (yield* git('diff','--name-status','@{u}','HEAD')).split('\n').filter(Boolean)
       }
+    }
+    if (r.mode==='rollback') {
+      const requested=String(r.target||'').trim()
+      if (!/^[0-9a-f]{4,64}$/i.test(requested)) throw Error('无效的回滚版本。')
+      let target
+      try { target=yield* git('rev-parse','--verify',requested+'^{commit}') }
+      catch { throw Error('找不到回滚目标版本。请先拉取刷新活动记录。') }
+      let ancestor=true
+      try { yield* git('merge-base','--is-ancestor',target,head) } catch { ancestor=false }
+      if (!ancestor) throw Error('目标版本不在当前团队历史中，请先拉取刷新活动记录。')
+      if (head===target) return {ok:true,changed:0,pushed:false,message:'团队内容已在该版本。'}
+      const dirs=['rows','standards','codebooks','bindings','lineage']
+      const restore=(yield* git('diff','--name-only','--diff-filter=ACMRT',head,target,'--',...dirs)).split('\n').filter(Boolean)
+      const remove=(yield* git('diff','--name-only','--diff-filter=D',head,target,'--',...dirs)).split('\n').filter(Boolean)
+      if (!restore.length&&!remove.length) return {ok:true,changed:0,pushed:false,message:'团队内容已在该版本。'}
+      for (let i=0;i<restore.length;i+=60) yield* git('checkout',target,'--',...restore.slice(i,i+60))
+      for (let i=0;i<remove.length;i+=60) yield* git('rm','-q','--',...remove.slice(i,i+60))
+      parseFiles(yield* read())
+      const staged=(yield* git('diff','--cached','--name-only','--no-renames')).split('\n').filter(Boolean)
+      if (!staged.length) return {ok:true,changed:0,pushed:false,message:'团队内容已在该版本。'}
+      yield* git('commit','-m','Rollback team content to '+target.slice(0,7))
+      committed=true
+      if (github) yield* privateRepo(github.name,true)
+      try { yield* git('push','--no-follow-tags','origin','HEAD:refs/heads/'+branch) }
+      catch (err) { throw Error('回滚已在本地提交，但推送失败：'+(err.message||String(err))) }
+      return {ok:true,changed:staged.length,pushed:true,downloaded:0,message:'已回滚到 '+target.slice(0,7)+' 并推送团队仓库。'}
     }
     const raw = yield* read()
     const files = parseFiles(raw)
