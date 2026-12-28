@@ -39,15 +39,17 @@ function plan(input, files, hash) {
     if (auto[path]) desired[path] = auto[path]
   }
   for (const [path, obj] of Object.entries(snippets)) {
+    if (removed.has(obj.id)) {
+      if (files[path] && !auto[path] && !files[path].ddl && !files['lineage/'+obj.id+'.json']) desired[path] = null
+      continue
+    }
+    // Incremental sharing: selected shared rows are ignored when unchanged and
+    // updated when changed; selection alone never marks an unshared row for removal.
     if (auto[path] || files[path]?.ddl || files['lineage/'+obj.id+'.json']) continue
     if (selected.has(obj.id)) desired[path] = obj
-    else if (files[path] && (removed.has(obj.id) || (r.mode==='direct' && Array.isArray(r.selection)))) desired[path] = null
   }
-  if (managed) for (const [path, mark] of Object.entries(prior)) {
-    if (!resource.test(path)) continue
-    const automatic = !mark.includes(':') || mark.endsWith(':A')
-    if (automatic && !auto[path] && !(path in snippets)) desired[path] = null
-  }
+  // Absent local data-management files no longer imply deletion. Deletion is
+  // driven only by an explicit remove list from the dedicated removal action.
   for (const path of Object.keys(desired).sort()) {
     const local = desired[path], team = files[path] || null
     const automatic = !!auto[path] || !snippets[path]
@@ -74,6 +76,30 @@ function plan(input, files, hash) {
   return {changes, next}
 }
 
+// Accept repository identities, never credentials, options, or arbitrary clone URLs.
+function githubName(value) {
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/(?:git@)?github\.com\/)([a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_][a-z0-9_.-]{0,99}?)\/?$/i.exec(String(value||'').trim())
+  return match ? match[1].replace(/\.git$/i,'') : ''
+}
+function* privateRepo(name, writing=false) {
+  const reply = yield {github:name}
+  if (reply.status!==0) throw Error('无法核验 GitHub 私有仓库。请安装 GitHub CLI，运行 gh auth login 并确认当前账号能访问该仓库。')
+  const [full,visibility,push,archived,branch] = reply.stdout.trim().split('\t')
+  if (full.toLowerCase()!==name.toLowerCase() || visibility!=='private' || !branch) throw Error('GitHub 仓库名称或私有状态不符，已停止同步。请检查仓库地址和可见性。')
+  const writable = push==='true' && archived==='false'
+  if (writing&&!writable) throw Error('当前 GitHub 账号没有写权限或仓库已归档，请使用「只拉取」。')
+  return {name:full,writable,branch}
+}
+function parseFiles(raw) {
+  const files={}
+  for (const [path,text] of Object.entries(raw)) {
+    try { files[path]=JSON.parse(text) }
+    catch { throw Error('无法解析团队文件 '+path) }
+  }
+  validate(files)
+  return files
+}
+
 function* run(input, hash) {
   const r = input.request
   function* git(...args) {
@@ -92,11 +118,56 @@ function* run(input, hash) {
     if (reply.error) throw Error(reply.error)
     return reply.files
   }
+  // Validate the projected worktree before moving HEAD. Only read new blobs,
+  // including removals in the projection so missing dependencies are caught.
+  function* checkIncoming(base, target) {
+    const manifest='queryshelf.team.json'
+    const changed=new Set((yield* git('diff','--name-only','--no-renames','-z',base,target)).split('\0'))
+    const projected=yield* read()
+    for (const path of changed) delete projected[path]
+    const tree=yield* git('ls-tree','-rlz',target,'--',manifest,'rows','standards','bindings','codebooks','lineage')
+    let found=false
+    for (const entry of tree.split('\0').filter(Boolean)) {
+      const tab=entry.indexOf('\t'),path=entry.slice(tab+1)
+      const [mode,type,oid,size]=entry.slice(0,tab).split(/\s+/)
+      const isManifest=path===manifest
+      if (!/^100(644|755)$/.test(mode) || type!=='blob') throw Error('团队目录包含链接或特殊文件，请检查 '+path)
+      if (!isManifest && !path.endsWith('.json')) continue
+      if ((!isManifest && !resource.test(path)) || Number(size)>(isManifest?1000000:2000000)) throw Error('团队文件路径或大小无效 '+path)
+      if (isManifest) found=true
+      if (!changed.has(path)) continue
+      const text=yield* git('cat-file','blob',oid)
+      if (isManifest) {
+        let doc
+        try { doc=JSON.parse(text) } catch {}
+        if (doc?.format!=='queryshelf-team' || doc.schemaVersion!==1 || typeof doc.teamName!=='string' || !doc.teamName.trim()) throw Error('远端团队清单格式无效。')
+      } else projected[path]=text
+    }
+    if (!found) throw Error('远端缺少团队清单。')
+    parseFiles(projected)
+  }
   function* write(path, before, after) {
     const reply = yield {path,before,after}
     if (reply.error) throw Error(reply.error)
   }
+  const editing = r.mode==='edit'
+  let committed=false
   try {
+    if (r.mode==='github') {
+      const name=githubName(r.url)
+      const author=String(r.author||'').trim()
+      if(!name || !author || author.length>60 || /[<>\r\n]/.test(author)) throw Error('请填写 GitHub 仓库地址和提交署名。')
+      const github=yield* privateRepo(name)
+      const url=r.protocol==='https'?'https://github.com/'+name+'.git':'git@github.com:'+name+'.git'
+      yield* git('clone','--no-recurse-submodules','--single-branch','--',url,'.')
+      const origin=yield* git('remote','get-url','origin')
+      if(githubName(origin).toLowerCase()!==name.toLowerCase() || (yield* git('remote','get-url','--push','--all','origin'))!==origin) throw Error('克隆地址与指定 GitHub 仓库不一致。')
+      yield* git('ls-files','--error-unmatch','--','queryshelf.team.json')
+      parseFiles(yield* read())
+      yield* git('config','--local','user.name',author)
+      yield* git('config','--local','user.email','member@queryshelf.invalid')
+      return {ok:true,github}
+    }
     if (yield* git('rev-parse','--show-prefix')) throw Error('请选择独立 Git 仓库的根目录。')
     yield* clean()
     yield* git('ls-files','--error-unmatch','--','queryshelf.team.json')
@@ -104,28 +175,58 @@ function* run(input, hash) {
     if (!branch) throw Error('请先切换到团队分支。')
     let head = yield* git('rev-parse','HEAD')
     const before = head
-    let origin = '', outgoing = [], pending = []
+    if (editing && (!r.remote || !r.head || !head.startsWith(r.head) || r.repo!==input.repo)) throw Error('团队库已变化，请重新读取并核对后再编辑。')
+    let origin = '', outgoing = [], pending = [], github=null
     if (r.mode !== 'publish') {
       const up = yield* git('rev-parse','--abbrev-ref','--symbolic-full-name','@{u}')
       if (up !== 'origin/'+branch) throw Error('请将上游设为 origin 下的同名分支。')
       origin = yield* git('remote','get-url','origin')
       if ((yield* git('remote','get-url','--push','--all','origin')) !== origin) throw Error('拉取和推送地址不同，请检查 origin 配置。')
+      if (r.repo && r.repo!==input.repo) throw Error('团队目录发生变化，请重新读取。')
+      if (r.remote && r.remote!==origin && !(githubName(r.remote) && githubName(r.remote)===githubName(origin))) throw Error('上游地址发生变化，请重新读取并核对目标团队。')
+      const name = githubName(origin)
+      if (!name && /github\.com[:/]/i.test(origin)) throw Error('请使用不含凭据的 GitHub HTTPS 或 SSH 仓库地址。')
+      if (name && r.mode!=='pull') github=yield* privateRepo(name,editing)
+      if (r.mode==='verify') {
+        if (!github) throw Error('当前上游不是 GitHub.com 仓库。')
+        const ref='refs/heads/'+branch
+        const remote=yield* git('ls-remote','--exit-code','--refs','origin',ref)
+        parseFiles(yield* read())
+        const same=remote.split(/\s/)[0]===head
+        if (same && github.writable) yield* git('push','--dry-run','--no-follow-tags','origin',head+':'+ref)
+        const access=!github.writable?'账号只读':same?'推送演练通过':'账号有写权限'
+        return {ok:true,github,message:'GitHub 私有仓库 '+github.name+' · '+access+' · '+(same?'分支一致':'分支有差异，请先拉取或预览')+' · 本机文件校验通过'}
+      }
       yield* git('fetch','--prune','--no-recurse-submodules','origin')
       const [ahead,behind] = (yield* git('rev-list','--left-right','--count','HEAD...@{u}')).split(/\s+/).map(Number)
+      if (editing && ahead) throw Error('本机已有待上传提交。请先到团队同步页预览并处理，避免一并上传。')
       if (behind) {
+        const target=yield* git('rev-parse','@{u}')
+        const base=ahead ? yield* git('merge-base','HEAD',target) : head
+        if (editing) {
+          const changed=(yield* git('diff','--name-only','--no-renames','HEAD',target)).split('\n')
+          const conflict=changed.filter(path=>Object.hasOwn(r.files||{},path))
+          if(conflict.length) return {ok:false,conflict,message:'同事已更新该资料，请先拉取并核对后再编辑。'}
+        }
         if (r.mode==='confirm') throw Error('团队已有新提交，请重新预览变更。')
         if (ahead) {
-          if (r.mode==='pull') throw Error('本地有待上传提交，无法快进。请改用预览同步。')
-          const base = yield* git('merge-base','HEAD','@{u}')
           const mine = new Set((yield* git('diff','--name-only','--no-renames',base,'HEAD')).split('\n').filter(Boolean))
-          const conflicts = (yield* git('diff','--name-only','--no-renames',base,'@{u}')).split('\n').filter(p=>mine.has(p))
-          if (conflicts.length) return {ok:false,message:'本地和远端提交修改了同一文件，请先在 Git 中合并。',conflict:conflicts}
+          const conflicts = (yield* git('diff','--name-only','--no-renames',base,target)).split('\n').filter(p=>mine.has(p))
+          if (conflicts.length) return {ok:false,message:'本地和远端提交修改了同一文件，请人工核对并在 Git 中合并。',conflict:conflicts}
         }
+        yield* checkIncoming(base,target)
         yield* clean()
-        try { yield* git('merge',ahead?'--no-edit':'--ff-only','@{u}') }
+        if ((yield* git('rev-parse','HEAD'))!==head) throw Error('仓库版本已变化，请重新拉取。')
+        try { yield* git('merge',ahead?'--no-edit':'--ff-only',target) }
         catch (err) {
+          let conflict = ''
+          try { conflict = yield* git('diff','--name-only','--diff-filter=U') } catch {}
           const merging = yield {git:['rev-parse','-q','--verify','MERGE_HEAD']}
           if (merging.status===0) yield* git('merge','--abort')
+          if (r.mode==='pull') {
+            const list = String(conflict||'').split('\n').filter(Boolean)
+            return {ok:false,conflict:list,message:list.length?'拉取与本地修改冲突：'+list.join('、')+'。请人工核对并在 Git 中合并。':'拉取失败：'+(err.message||String(err))}
+          }
           throw err
         }
         head = yield* git('rev-parse','HEAD')
@@ -136,13 +237,20 @@ function* run(input, hash) {
       }
     }
     const raw = yield* read()
-    const files = Object.fromEntries(Object.entries(raw).map(([p,v])=>[p,JSON.parse(v)]))
-    validate(files)
+    const files = parseFiles(raw)
     const downloaded = before===head ? 0 : (yield* git('diff','--name-only',before,head)).split('\n').filter(Boolean).length
     if (r.mode==='pull') return {ok:true, downloaded, message:'仅拉取完成，更新 '+downloaded+' 个文件，未上传任何资料。'}
-    const {changes,next} = plan(input,files,hash)
+    const {changes,next} = editing ? {changes:[],next:null} : plan(input,files,hash)
+    if (editing) {
+      for (const [path,local] of Object.entries(r.files||{})) {
+        if (!resource.test(path) || (local!==null && (!local || Array.isArray(local) || typeof local!=='object'))) throw Error('团队文件格式无效。')
+        if (local===null ? !files[path] : files[path] && hash(local)===hash(files[path])) continue
+        changes.push({path,local})
+      }
+      if (!changes.length) return {ok:true,message:'团队文件没有变化',changed:0,pushed:false}
+    }
     const token = hash({repo:input.repo,origin,branch,head,prior:input.prior,changes,files,auto:input.auto,snippets:input.snippets})
-    if (r.mode==='preview') return {ok:true,review:{token,changes,outgoing,pending,downloaded}}
+    if (r.mode==='preview') return {ok:true,review:{token,changes,outgoing,pending,downloaded,github}}
     if (r.mode==='confirm' && r.token!==token) throw Error('资料或仓库已变化，确认已失效，请重新预览。')
     const unresolved = changes.filter(c=>(c.conflict || (r.mode==='confirm' && c.action==='remove')) && !['local','team'].includes(r.resolutions?.[c.path]))
     if (unresolved.length) return {ok:false, message:'请逐项决定保留哪个版本。',conflict:unresolved.map(c=>c.path)}
@@ -153,6 +261,7 @@ function* run(input, hash) {
       else delete final[c.path]
     }
     validate(final)
+    if (github && (writes.length || outgoing.length) && !github.writable) throw Error('当前 GitHub 账号没有写权限或仓库已归档，请使用「只拉取」。')
     yield* clean()
     if ((yield* git('rev-parse','HEAD'))!==head || (yield* git('branch','--show-current'))!==branch) throw Error('仓库版本已变化，请重新预览。')
     const done = []
@@ -168,7 +277,8 @@ function* run(input, hash) {
         for (let i=0;i<paths.length;i+=80) yield* git('add','-A','--',...paths.slice(i,i+80))
         const staged = (yield* git('diff','--cached','--name-only','--no-renames')).split('\n').sort()
         if (JSON.stringify(staged)!==JSON.stringify(paths.slice().sort())) throw Error('暂存区出现其他修改，已停止提交。')
-        yield* git('commit','-m',r.mode==='publish'?'Publish team item':'Sync QueryShelf · '+done.length+' files')
+        yield* git('commit','-m',editing?(r.message||'Update team content'):r.mode==='publish'?'Publish team item':'Sync QueryShelf · '+done.length+' files')
+        committed=true
       }
     } catch (err) {
       if ((yield* git('rev-parse','HEAD'))===head) {
@@ -177,16 +287,24 @@ function* run(input, hash) {
       }
       throw err
     }
-    const saved = yield {base:next}
-    if (saved.error) throw Error(saved.error)
+    if (!editing) {
+      const saved = yield {base:next}
+      if (saved.error) throw Error(saved.error)
+    }
     if (r.mode==='publish') return {ok:true,message:done.length?'已提交到本机团队仓库，预览同步后可上传。':'该片段已在团队仓库中。'}
     if (done.length || outgoing.length) {
       const commit = yield* git('rev-parse','HEAD')
       if ((yield* git('remote','get-url','--push','--all','origin'))!==origin) throw Error('远端地址已变化，已停止上传。')
-      try { yield* git('push','origin',commit+':refs/heads/'+branch) }
+      if (github) {
+        yield* privateRepo(github.name,true)
+        const paths=(yield* git('log','--format=','--name-only','--no-renames','@{u}..HEAD')).split('\n').filter(Boolean)
+        if (paths.some(p=>!resource.test(p))) throw Error('待上传提交包含团队资料以外的文件，已停止推送。请在 Git 中核对。')
+      }
+      try { yield* git('push','--no-follow-tags','origin',commit+':refs/heads/'+branch) }
       catch (err) { throw Error('上传未完成，本地提交已保留，请重新预览。'+err.message) }
     }
+    if (editing) return {ok:true,committed,pushed:true,changed:done.length,downloaded,message:'已更新团队资料并推送'}
     return {ok:true,changed:done.length,downloaded,message:'同步完成，拉取 '+downloaded+' 个文件，本次发布 '+done.length+' 个文件。'}
-  } catch (e) { return {ok:false,message:e.message||String(e)} }
+  } catch (e) { return {ok:false,committed,pushed:false,message:(committed?'本地提交已保留。':'')+(e.message||String(e))} }
 }
-module.exports = {run,plan,resource}
+module.exports = {run,plan,resource,githubName}

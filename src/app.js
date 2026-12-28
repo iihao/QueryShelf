@@ -102,7 +102,7 @@ const date=t=>dateFormat.format(t)
 const diagram=createLineageView({$,esc,icon,icons,date,render,edit:openLineage,focusTable:name=>navigate('数据血缘',name,true)})
 const shelf=createShelf({$,esc,icon,badge,toast,send})
 function toast(msg){clearTimeout(timer);$('output').hidden=false;$('output').textContent=msg;timer=setTimeout(()=>$('output').hidden=true,3200)}
-const team=createTeam({$,send,esc,toast,icon,localRows:()=>rows,personalLineage:()=>lineage,onChange:changed=>{if(changed)refresh();if(!editing)render()}})
+const team=createTeam({$,send,esc,toast,icon,editLineage:openLineage,localRows:()=>rows,personalLineage:()=>lineage,onChange:changed=>{if(changed)refresh();if(!editing)render()}})
 function select(r){
  const entry=dictionaryEntry(map,r.analysis)
  if(entry)return navigate('数据字典',entry.name)
@@ -340,7 +340,8 @@ function related(r,syntax){
  const tabsHTML=(sql?option('links','关联表',r.refs.length)+option('syntax','语法检查',syntax.length||icon('check')):'')+option('tips','优化建议',r.tips.length)
  let content='',lineageControl=''
  if(sql){
-  const mode=lineage[r.id]?'手动配置':lineageDirective(r.raw)?'注释指令':'自动解析'
+  const spec=team.mergedLineage(lineage)[r.id]
+  const mode=spec?'手动配置':lineageDirective(r.raw)?'注释指令':'自动解析'
   const graphButton=r.refs.length?'<button id="sqlDiagram" title="查看这条 SQL 的血缘图">'+icon('network')+'血缘图</button>':''
   lineageControl=graphButton+'<button data-lineage-edit="'+esc(r.id)+'" title="ETL 上下游 · '+mode+'">'+icon('workflow')+(mode==='自动解析'?'设置上下游':mode+' · 上下游')+'</button>'
   if(panel==='links'){
@@ -351,7 +352,7 @@ function related(r,syntax){
     if(idx==null)return '<small>'+esc(label)+'</small>'
     return '<button data-table="'+idx+'" title="'+esc(name?name+' · ':'')+'查看血缘">'+esc(label)+'</button>'
    }).join('')
-   const reset=lineage[r.id]?'<button data-lineage-clear="'+esc(r.id)+'">恢复自动识别</button>':''
+   const reset=spec?'<button data-lineage-clear="'+esc(r.id)+'">'+(team.hasLineage(r.id)?'移除团队手动血缘':'恢复自动识别')+'</button>':''
    content='<div class="tags">'+(links||'<small>未识别到数据表</small>')+reset+'</div>'
   }
   if(panel==='syntax')content=syntax.length?'<div class="issueList">'+syntax.map((x,i)=>'<button data-issue="'+i+'" title="点击定位">第 '+x.line+' 行 '+x.col+' 列 · '+esc(x.message)+'</button>').join('')+'</div>':'<p class="checkOk">未发现常见语法或格式问题。</p>'
@@ -896,17 +897,19 @@ function submitLineage(next){
 }
 function openLineage(id){
  const r=team.mergedRows(rows).find(x=>x.id===id);if(!r)return
- if(r.team)return toast('团队血缘请在团队内容仓库维护')
  lineageEditing=id
- const spec=lineage[id],cur=lineageSummary(r)
+ const spec=team.mergedLineage(lineage)[id],cur=lineageSummary(r)
  $('#lineageTitle').textContent=r.name
  $('#lineageUp').value=(spec?spec.upstream||[]:cur.reads).join('\n')
  $('#lineageDown').value=(spec?spec.downstream||[]:cur.writes).join('\n')
  $('#lineageReset').hidden=!spec
+ $('#lineageSave').textContent=team.hasRow(id)?'保存并推送':'保存血缘'
+ $('#lineageReset').textContent=team.hasLineage(id)?'移除团队手动血缘':'恢复自动识别'
  $('#lineageMsg').textContent=''
  const dlg=$('#lineageEditor');if(!dlg.open)dlg.showModal()
  $('#lineageUp').focus()
 }
+function lineageSpec(ups,downs){return {schemaVersion:1,rowId:lineageEditing,upstream:ups,downstream:downs}}
 async function saveLineageDialog(){
  if(lineageBusy)return
  const ups=parseTableList($('#lineageUp').value),downs=parseTableList($('#lineageDown').value)
@@ -915,28 +918,48 @@ async function saveLineageDialog(){
  if(ups.length>200||downs.length>200){$('#lineageMsg').textContent='单侧最多 200 张表。';return}
  lineageBusy=true;$('#lineageSave').disabled=true;$('#lineageCancel').disabled=true;$('#lineageReset').disabled=true
  try{
-  const next={...lineage,[lineageEditing]:{upstream:ups,downstream:downs}}
-  const res=await submitLineage(next)
-  if(res.ok){$('#lineageEditor').close();toast('血缘关系已保存')}
-  else $('#lineageMsg').textContent=res.error||'保存失败'
+  if(team.hasRow(lineageEditing)){
+   const res=await team.write({['lineage/'+lineageEditing+'.json']:lineageSpec(ups,downs)},'Update team lineage')
+   if(res.ok){$('#lineageEditor').close();toast(res.message||'团队血缘已更新')}
+   else $('#lineageMsg').textContent=res.message||res.error||'保存失败'
+  }else{
+   const next={...lineage,[lineageEditing]:{upstream:ups,downstream:downs}}
+   const res=await submitLineage(next)
+   if(res.ok){$('#lineageEditor').close();toast('血缘关系已保存')}
+   else $('#lineageMsg').textContent=res.error||'保存失败'
+  }
  }finally{lineageBusy=false;$('#lineageSave').disabled=false;$('#lineageCancel').disabled=false;$('#lineageReset').disabled=false}
 }
-function clearLineage(id){
+async function removeLineageFor(id){
+ const personal=Object.prototype.hasOwnProperty.call(lineage,id)
+ if(team.hasLineage(id)){
+  const res=await team.write({['lineage/'+id+'.json']:null},'Remove team lineage')
+  if(!res.ok)return {ok:false,error:res.message||res.error||'移除团队血缘失败'}
+  return {ok:true,message:personal?'已移除团队手动血缘，保留本机设置。':'已移除团队手动血缘，恢复自动识别。'}
+ }
+ if(personal){
+  const next={...lineage};delete next[id]
+  const saved=await submitLineage(next)
+  return saved.ok?{ok:true,message:'已恢复自动识别'}:{ok:false,error:saved.error||'保存失败'}
+ }
+ return {ok:true,message:'已恢复自动识别'}
+}
+async function clearLineage(id){
  if(lineageBusy)return
- if(team.mergedRows(rows).find(x=>x.id===id)?.team)return toast('团队血缘请在团队内容仓库维护')
- const next={...lineage};delete next[id]
  lineageBusy=true
- submitLineage(next).then(res=>{lineageBusy=false;if(res.ok)toast('已恢复自动识别');else toast(res.error||'保存失败')},e=>{lineageBusy=false;toast(e.message)})
+ try{
+  const res=await removeLineageFor(id)
+  toast(res.ok?(res.message||'已恢复自动识别'):(res.error||'操作失败'))
+ }finally{lineageBusy=false}
 }
 $('#lineageCancel').onclick=()=>{if(!lineageBusy)$('#lineageEditor').close()}
 $('#lineageSave').onclick=saveLineageDialog
 $('#lineageReset').onclick=async()=>{
  if(lineageBusy||!lineageEditing)return
- const next={...lineage};delete next[lineageEditing]
  lineageBusy=true;$('#lineageReset').disabled=true
  try{
-  const res=await submitLineage(next)
-  if(res.ok){$('#lineageEditor').close();toast('已恢复自动识别')}
+  const res=await removeLineageFor(lineageEditing)
+  if(res.ok){$('#lineageEditor').close();toast(res.message||'已恢复自动识别')}
   else $('#lineageMsg').textContent=res.error||'保存失败'
  }finally{lineageBusy=false;$('#lineageReset').disabled=false}
 }
@@ -954,7 +977,7 @@ function openTrashConfirm(action,id=''){
 }
 const tagUI=tagEditor({$,send,esc,toast})
 const notes=enumEditor({$,send,refresh,render,toast,esc,team:()=>team.codebookData(),focusBook:bookID=>{if(filter==='共享码表'){id=bookID;$('#search').value=''}},library:()=>({map,rows:team.mergedRows(rows)})})
-const standardsUI=standards({$,send,esc,toast,teamRules:()=>team.rules(),useRule:id=>ai.useRule(id),focus:(key,clear)=>{if(clear)$('#search').value='';id=key;render()}})
+const standardsUI=standards({$,send,esc,toast,teamRules:()=>team.rules(),teamWrite:team.write,teamConfigured:team.configured,useRule:id=>ai.useRule(id),focus:(key,clear)=>{if(clear)$('#search').value='';id=key;render()}})
 const ai=studio({$,send,esc,toast,library:()=>({map,rows:team.mergedRows(rows),rules:standardsUI.list()}),archive:text=>{queue.push([text,'SQL']);pump()},restored:r=>{rows.unshift(r);refresh();navigate('全部片段');select(r)},
  showPage:(view,push)=>showAI(view,push),leave:leaveAI,isPage:()=>filter===aiPage})
 team.bind()

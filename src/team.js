@@ -3,10 +3,10 @@ import {normalizeTeamPayload,combineRows,combineRules,combineLineage,combineBook
 const dateFmt=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
 const fmt=n=>{const x=Number(n);return Number.isFinite(x)&&x>0?dateFmt.format(new Date(x)):'—'}
 
-export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],personalLineage=()=>({})}){
+export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows=()=>[],personalLineage=()=>({})}){
  let payload=normalizeTeamPayload(null),busy=false,message='',error='',conflict=[]
  let selection=new Set(),selectionDirty=false,pickKind='',pickStatus='',query=''
- let showRepo=false,tabKey='share',includeDDL=false,limit=100,management=true,review=null,choices={},initial=new Set()
+ let showRepo=false,tabKey='share',includeDDL=false,limit=100,management=true,review=null,choices={},initial=new Set(),writeReply=null,pendingRemove=new Set(),removeTarget=[]
  function emitChange(refresh=false){try{onChange?.(refresh)}catch(e){setTimeout(()=>{throw e})}}
  function sharedSnippetIds(){return new Set(payload.rows.filter(r=>!r.ddl).map(r=>r.id))}
  function autoLineageIds(){
@@ -95,14 +95,16 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   const selected=visible.filter(e=>selection.has(e.r.id)).length
   const full=selected>0&&selected===visible.length
   const toggle=full?'取消当前结果':'全选当前结果'
-  const batch=(action,label,disabled)=>'<button data-team="'+action+'"'+(busy||disabled?' disabled':'')+'>'+label+'</button>'
+  const removable=visible.some(({r,status})=>status!=='pending'&&selection.has(r.id))
+  const batch=(action,label,disabled,title)=>'<button data-team="'+action+'"'+(busy||disabled?' disabled':'')+(title?' title="'+esc(title)+'"':'')+'>'+label+'</button>'
   const filters='<div class="tableFilters teamFilters">'+
    filterSelect('kind','类型',pickKind,['SQL','MD','HTML','JSON'].map(k=>[k,k]),kinds)+
    filterSelect('status','状态',pickStatus,Object.entries(stateLabel),statuses)+
    (pickKind||pickStatus?batch('clear-filters','重置',false):'')+
    '<span class="teamSelection" role="status">'+(selectionDirty?'待同步 · ':'')+'已选 '+selection.size+' / 可选 '+candidates+'</span>'+
    (selected&&!full?batch('pick-unvisible','取消当前结果',false):'')+
-   batch('pick-pending','全选待共享',!pending)+batch('pick-none','清空选择',!selection.size)+'</div>'
+   batch('pick-pending','全选待共享',!pending)+batch('pick-none','清空选择',!selection.size)+
+   batch('remove-shared','移除共享',!removable,'从团队仓库移除当前筛选结果中已选的共享片段，不会删除本机个人片段')+'</div>'
   const head='<div class="teamListHead"><button data-team="'+(full?'pick-unvisible':'pick-visible')+'" role="checkbox" aria-checked="'+(full?'true':selected?'mixed':'false')+'" title="'+toggle+'" aria-label="'+toggle+'"'+(!visible.length||busy?' disabled':'')+'>'+checkbox(full||selected&&'mixed')+'</button>'+
    '<span>片段名称 · '+matches.length+'</span><span>最近修改</span><span>共享状态</span></div>'
   return filters+'<div class="teamPickList" role="group" aria-label="共享片段和文件">'+head+
@@ -132,6 +134,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   const needsChoice=c=>c.conflict||c.action==='remove'
   const unresolved=changes.filter(c=>needsChoice(c)&&!choices[c.path]).length
   const writes=changes.filter(c=>choices[c.path]!=='team')
+  const readOnly=review.github?.writable===false && (writes.length>0||outgoing.length>0)
   const removed=writes.filter(c=>c.action==='remove').length
   const count=key=>writes.filter(c=>c.action===key).length
   const rows=changes.map((c,i)=>{
@@ -143,10 +146,11 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
     '<div class="reviewChoices"><button data-team="compare" data-index="'+i+'">查看差异</button>'+choose('team',c.team?'保留团队':'跳过')+choose('local',action)+'</div></div>'
   }).join('')
   return '<div class="review"><div class="teamPanelHead"><div class="teamPanelTitle"><h3>发布前核对</h3><span class="teamReviewCount">已拉取 '+downloaded+' 个文件</span></div><button data-team="cancel-review">返回调整</button></div>'+
+   (review.github?'<div class="teamVerified">'+icon('check')+' GitHub 私有仓库 · '+esc(review.github.name)+' · '+(review.github.writable?'账号可读写':'账号只读')+'</div>':'')+
    '<p>新增 '+count('add')+'　更新 '+count('update')+'　移除 '+removed+'　'+(unresolved?'还有 '+unresolved+' 项待确认':'个人资料库保持不变')+'</p>'+
    (outgoing.length?'<details class="teamPending" open><summary>同时上传本地已有的 '+outgoing.length+' 个提交</summary><pre>'+esc([...outgoing,...pending].join('\n'))+'</pre></details>':'')+
    '<div class="reviewRows">'+(rows||'<p class="teamEmptyRow">没有新的个人资料变更</p>')+'</div>'+
-   '<div class="reviewFooter"><span>'+(removed?'移除会影响其他成员，可在 Git 历史中找回。':'请核对内容和目标团队后再确认。')+'</span><button class="primary" data-team="confirm"'+(busy||unresolved?' disabled':'')+'>'+(busy?'同步中…':writes.length||outgoing.length?'确认同步':'完成核对')+'</button></div></div>'
+   '<div class="reviewFooter"><span>'+(removed?'移除会影响其他成员，可在 Git 历史中找回。':'请核对内容和目标团队后再确认。')+'</span><button class="primary" data-team="confirm"'+(busy||unresolved||readOnly?' disabled':'')+'>'+(busy?'同步中…':readOnly?'账号只读':writes.length||outgoing.length?'确认同步':'完成核对')+'</button></div></div>'
  }
  function activity(q){
   const items=(payload.state.history||[]).filter(x=>[x.id,x.author,x.title].join(' ').toLowerCase().includes(q))
@@ -166,18 +170,19 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   if(busy||!payload.configured)return
   busy=true;error='';conflict=[]
   const d={mode}
-  if(mode!=='pull'){
+  if(payload.state.remote){d.remote=payload.state.remote;d.repo=payload.path}
+  if(mode!=='pull'&&mode!=='verify'){
    d.management=management
    d.selection=[...selection]
-   d.remove=[...initial].filter(id=>!selection.has(id))
+   d.remove=[...pendingRemove]
    if(mode==='confirm'){d.token=review.token;d.resolutions=choices}
   }
-  message=mode==='pull'?'正在拉取团队资料…':mode==='preview'?'正在拉取并检查变更…':'正在验证版本并提交…'
+  message=mode==='verify'?'正在核验 GitHub 仓库、权限和分支…':mode==='pull'?'正在拉取团队资料…':mode==='preview'?'正在拉取并检查变更…':'正在验证版本并提交…'
   emitChange();send('teamSync',d)
  }
  function selectForReview(row){
   if(!payload.configured||busy)return false
-  review=null;choices={};tabKey='share';pickKind='';pickStatus=''
+  review=null;choices={};pendingRemove.clear();tabKey='share';pickKind='';pickStatus=''
   if(row.ddl||isAutomaticSnippet(row))management=true
   else selection.add(row.id)
   selectionDirty=true
@@ -199,7 +204,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   return '<div id="teamRepoDetails"'+(showRepo?'':' hidden')+'>'+
    '<div><span>本机仓库</span><code>'+esc(payload.path)+'</code><button data-team="open">'+icon('folder-open')+'打开目录</button></div>'+
    '<div><span>当前分支</span><code>'+esc(s.branch||'—')+' → '+esc(s.upstream||'—')+'</code><button data-team="reload" title="重读本机仓库，不连接远端">'+icon('history')+'重新读取</button></div>'+
-   '<div><span>远端来源</span><span>'+(remote.name?'<span class="teamRemoteKind">'+esc(remote.kind)+'</span><code>'+esc(remote.name)+'</code>':'—')+'</span></div>'+
+   '<div><span>远端来源</span><span>'+(remote.name?'<span class="teamRemoteKind">'+esc(remote.kind)+'</span><code>'+esc(remote.name)+'</code>':'—')+'</span>'+(remote.kind==='GitHub 远程仓库'?'<button data-team="verify"'+(busy?' disabled':'')+'>检查连接</button>':'')+'</div>'+
    '<div><span>最近提交</span><span>'+esc(fmt(s.lastCommitAt))+'　'+esc(s.lastCommit||'')+'</span></div>'+
    '<div><span>团队资料</span><span>'+assetCounts+'</span></div>'+
    '<p>「只拉取」仅更新本机团队库。「预览同步」先拉取，再列出拟发布的变更，确认后才会上传。同步数据管理时会带上手动血缘关联的片段全文。</p></div>'
@@ -216,15 +221,15 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   const disabled=busy?' disabled':''
   if(!payload.configured)return '<div class="explore teamPage"><div class="teamHead"><h2>团队同步</h2></div>'+notices()+
    '<div class="empty teamStart"><span>'+icon('users')+'</span><h1>'+(busy?'正在连接团队…':'连接团队资料库')+'</h1>'+
-   '<p>选择团队库的存放位置：局域网共享盘，或 GitHub 等远程 Git 仓库。</p>'+
+   '<p>连接 GitHub 私有仓库或局域网共享盘，资料会保留一份本地副本。</p>'+
    '<div class="teamModes">'+
     '<div class="teamMode"><span class="teamModeName">局域网共享盘</span><small>直接连接共享目录中的 QueryShelf-Team.git，由共享盘权限控制读写。</small>'+
      '<div class="teamModeActions"><button class="primary" data-team="connect"'+disabled+'>加入团队</button><button data-team="connect" data-key="create"'+disabled+'>创建团队</button></div></div>'+
-    '<div class="teamMode"><span class="teamModeName">GitHub / 远程 Git 仓库</span><small>先在本机 git clone 私有仓库，再选择该克隆目录；拉取和上传使用本机 Git 凭据。</small>'+
-     '<div class="teamModeActions"><button data-team="choose" title="选择包含 queryshelf.team.json 的本地 Git 克隆目录"'+disabled+'>选择本地克隆目录</button></div></div>'+
+    '<div class="teamMode"><span class="teamModeName">GitHub / 远程 Git 仓库</span><small>输入私有库地址并验证访问权限，或选择一个已有的本地克隆。</small>'+
+     '<div class="teamModeActions"><button class="primary" data-team="connect" data-key="github"'+disabled+'>连接 GitHub</button><button data-team="choose" title="选择包含 queryshelf.team.json 的本地 Git 克隆目录"'+disabled+'>选择本地克隆目录</button></div></div>'+
    '</div></div></div>'
   const name=esc(payload.manifest.teamName||'团队知识库')
-  const actions='<div class="teamActions"><button data-team="connect"'+disabled+'>'+icon('users')+'切换团队</button>'+
+  const actions='<div class="teamActions"><button data-team="connect" data-key="github"'+disabled+'>'+icon('users')+'切换团队</button>'+
    '<button data-team="pull" title="只获取团队更新，不上传本机资料"'+disabled+'>'+icon('download')+'只拉取</button>'+
    '<button class="primary" data-team="sync"'+disabled+'>'+icon('upload')+'预览同步</button></div>'
   const details='<button class="teamDisclosure" data-team="details" aria-controls="teamRepoDetails" aria-expanded="'+showRepo+'">仓库详情'+icon(showRepo?'chevron-up':'chevron-down')+'</button>'
@@ -233,11 +238,23 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
  }
  function receive(kind,data){
   if(kind==='teamConnectCancelled'){busy=false;message='';emitChange();return true}
+  if(kind==='teamWriteResult'){
+   busy=false
+   const result=data||{}
+   if(result.payload){payload=normalizeTeamPayload(result.payload);resetSelection(selectionDirty)}
+   if(result.ok){message=result.message||'';error='';conflict=[]}
+   else{message='';error=result.message||'更新团队仓库失败';conflict=result.conflict||[];if(conflict.length)toast(result.message||'团队仓库存在冲突，请人工核对')}
+   const reply=writeReply;writeReply=null
+   emitChange(true)
+   if(reply)reply(result)
+   else if(error)toast(error)
+   return true
+  }
   if(kind==='teamLoaded'){
    const changed=data?.path!==payload.path
    payload=normalizeTeamPayload(data);busy=false
-   if(changed){showRepo=false;selectionDirty=false;tabKey='share';pickKind='';pickStatus='';management=true}
-   message='';error=data?.error||'';conflict=[];review=null;choices={}
+   if(changed){showRepo=false;selectionDirty=false;tabKey='share';pickKind='';pickStatus='';management=true;pendingRemove.clear();removeTarget=[]}
+   message=data?.github?'已验证 GitHub 私有仓库 '+data.github.name+' · '+(data.github.writable?'账号可读写':'账号只读'):'';error=data?.error||'';conflict=[];review=null;choices={}
    resetSelection(selectionDirty);emitChange(true);return true
   }
   if(kind==='teamSyncResult'||kind==='teamPublishResult'){
@@ -247,18 +264,57 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
    review=result.review||null;choices={}
    if(result.ok){
     message=result.message||'';error='';conflict=[]
-    if(!review)resetSelection(result.mode!=='confirm'&&selectionDirty)
+    if(!review){
+     if(result.mode!=='pull')pendingRemove.clear()
+     resetSelection(result.mode!=='confirm'&&selectionDirty)
+    }
     if(message&&!$('.teamPage'))toast(message)
    }else{
-    message='';error=result.message||'同步失败';conflict=result.conflict||[]
+    pendingRemove.clear();message='';error=result.message||'同步失败';conflict=result.conflict||[]
     resetSelection(selectionDirty);if(!$('.teamPage'))toast(error)
    }
    emitChange(true);return true
   }
   if(kind==='teamError'){
-   busy=false;message='';error=String(data?.message||data||'团队操作失败');if(!$('.teamPage'))toast(error);emitChange();return true
+   if(writeReply){writeReply({ok:false,message:String(data?.message||data)});writeReply=null}
+   pendingRemove.clear();busy=false;message='';error=String(data?.message||data||'团队操作失败');if(!$('.teamPage'))toast(error);emitChange();return true
   }
   return false
+ }
+ function describeWrite(path,obj){
+  const [type,file]=path.split('/'),id=file.slice(0,-5)
+  if(type==='standards'){
+   const old=payload.standards.find(r=>r.id===id)
+   const rule=obj||old
+   if(rule)return [(obj?(old?'更新':'新增'):'删除')+'标准口径 · '+rule.name,rule.sql,
+    rule.aliases?.length?'同义词　'+rule.aliases.join('、'):'',rule.note,rule.enabled===false?'已停用':'已启用'].filter(Boolean).join('\n')
+  }
+  if(type==='lineage'){
+   const name=payload.rows.find(r=>r.id===id)?.name||id
+   if(!obj)return '移除手动血缘 · '+name+'\n保留团队片段和本机设置。'
+   return '更新手动血缘 · '+name+'\n上游　'+(obj.upstream.join('、')||'无')+'\n下游　'+(obj.downstream.join('、')||'无')
+  }
+  return path+'\n'+(obj?summary(obj):'移除此文件')
+ }
+ function write(files,message='Update team content',bindings){
+  if(!payload.configured)return Promise.resolve({ok:false,message:'请先选择本地克隆目录'})
+  if(busy)return Promise.resolve({ok:false,message:'正在处理团队资料，请稍候'})
+  if(review)return Promise.resolve({ok:false,message:'请先完成或取消当前同步预览。'})
+  const dialog=$('#teamWriteDialog')
+  const request={files,head:payload.state.lastCommit,repo:payload.path,remote:payload.state.remote||'',message}
+  if(bindings)request.bindings=bindings
+  return new Promise(resolve=>{
+   $('#teamWriteSummary').textContent='将更新「'+payload.manifest.teamName+'」的团队资料并推送到 '+(payload.state.remote||'上游仓库')+' · '+(payload.state.branch||'当前分支')
+   $('#teamWriteContent').textContent=Object.entries(files).map(([path,obj])=>describeWrite(path,obj)).join('\n\n')
+   const cancel=()=>{dialog.close();resolve({ok:false,message:'已取消推送'})}
+   dialog.oncancel=e=>{e.preventDefault();cancel()}
+   $('#teamWriteCancel').onclick=cancel
+   $('#teamWriteConfirm').onclick=()=>{
+    dialog.close();busy=true;error='';conflict=[];writeReply=resolve
+    send('teamWrite',request)
+   }
+   dialog.showModal()
+  })
  }
  function filterBy(key,value){
   if(busy||review)return
@@ -283,16 +339,18 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
    if(d.team==='include-ddl'){includeDDL=!includeDDL;emitChange();return true}
    if(d.team==='more'){limit+=100;emitChange();return true}
    if(d.team==='management'){management=!management;emitChange();return true}
+   if(d.team==='verify'){preview('verify');return true}
    if(d.team==='pull'){preview('pull');return true}
    if(d.team==='sync'){preview('preview');return true}
    if(d.team==='confirm'&&review){preview('confirm');return true}
-   if(d.team==='cancel-review'){review=null;choices={};resetSelection(selectionDirty);emitChange();return true}
+   if(d.team==='cancel-review'){review=null;choices={};pendingRemove.clear();resetSelection(selectionDirty);emitChange();return true}
    if(d.team==='resolve'&&review){choices[review.changes[d.index].path]=d.key;emitChange();return true}
    if(d.team==='compare'&&review){
     const c=review.changes[d.index]
     $('#teamRowTitle').textContent=c.name
     $('#teamRowMeta').textContent=c.path
     $('#teamRowCopy').hidden=true
+    $('#teamRowLineage').hidden=true
     $('#teamRowBody').classList.add('compare')
     $('#teamRowBody').innerHTML='<div><b>团队当前版本</b>'+esc(summary(c.team))+'</div><div><b>本机拟发布版本</b>'+esc(summary(c.local))+'</div>'
     $('#teamRowDialog').showModal();return true
@@ -315,6 +373,16 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
     selectionChanged();return true
    }
    if(d.team==='pick-none'){selection.clear();selectionChanged();return true}
+   if(d.team==='remove-shared'){
+    const ids=filterEntries(pickEntries(),query).filter(({r,status})=>['shared','changed'].includes(status)&&selection.has(r.id)).map(({r})=>r.id)
+    if(!ids.length)return true
+    removeTarget=ids
+    const names=new Map(pickEntries().map(e=>[e.r.id,e.r.name]))
+    $('#teamRemoveTitle').textContent='从团队移除 '+ids.length+' 个片段？'
+    $('#teamRemoveText').textContent='将把以下片段从团队仓库移除：'+ids.slice(0,4).map(id=>names.get(id)||id).join('、')+(ids.length>4?' 等':'')+'。不会删除本机个人片段，其他成员拉取后会同步移除。'
+    const dlg=$('#teamRemoveDialog');if(dlg&&!dlg.open)dlg.showModal()
+    return true
+   }
   }
   return false
  }
@@ -325,18 +393,23 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   $('#teamRowMeta').textContent=[row.kind,row.ddl?'DDL':'',row.team?'团队共享':''].filter(Boolean).join(' · ')
   $('#teamRowBody').classList.remove('compare')
   $('#teamRowBody').textContent=row.body
+  const edit=$('#teamRowLineage')
+  edit.hidden=!editLineage||row.kind!=='SQL'||row.ddl||busy||!!review
+  edit.onclick=()=>{dialog.close();editLineage(id)}
   $('#teamRowCopy').hidden=false
   $('#teamRowCopy').onclick=()=>send('copy',{text:row.body})
   if(!dialog.open)dialog.showModal()
  }
  function connectMode(mode){
-  const create=mode==='create'
+  const create=mode==='create',github=mode==='github'
   const dialog=$('#teamConnectDialog')
   dialog.dataset.mode=mode
   for(const b of dialog.querySelectorAll('[data-connect]'))b.setAttribute('aria-pressed',String(b.dataset.connect===mode))
   $('#teamNameLabel').hidden=!create
-  $('#teamConnectHint').textContent=create?'选择局域网共享盘上的父目录。应用会新建 QueryShelf-Team.git，只发布团队名称和初始化提交。':'选择局域网共享盘上同事创建的 QueryShelf-Team.git 文件夹或其父目录。应用会在本机保留独立副本，离线也能使用。'
-  $('#teamConnectSubmit').textContent=create?'选择目录并创建':'选择目录并加入'
+  $('#teamGithubFields').hidden=!github
+  $('#teamRequirements').textContent=github?'需要 Git 和 GitHub CLI。先用 gh auth login 登录并配置所选 Git 连接方式。请勿在地址中填写令牌。':'需要本机 Git 和可访问的共享盘，请只使用可信的团队目录。'
+  $('#teamConnectHint').textContent=github?'选择已初始化的私有内容库。连接时会校验仓库和文件，只下载资料。':create?'选择局域网共享盘上的父目录。应用会新建 QueryShelf-Team.git，只发布团队名称和初始化提交。':'选择局域网共享盘上同事创建的 QueryShelf-Team.git 文件夹或其父目录。应用会在本机保留独立副本，离线也能使用。'
+  $('#teamConnectSubmit').textContent=github?'验证并连接':create?'选择目录并创建':'选择目录并加入'
   $('#teamConnectError').textContent=''
   if(!dialog.open)dialog.showModal()
  }
@@ -345,6 +418,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   if(!dialog)return
   for(const b of dialog.querySelectorAll('[data-connect]'))b.onclick=()=>connectMode(b.dataset.connect)
   $('#teamConnectClose').onclick=()=>dialog.close()
+  dialog.oninput=()=>{$('#teamConnectError').textContent=''}
   $('#teamChooseLocal').onclick=()=>{dialog.close();send('teamChoose')}
   $('#teamConnectSubmit').onclick=()=>{
    const name=$('#teamCreateName').value.trim(),author=$('#teamAuthor').value.trim(),mode=dialog.dataset.mode
@@ -352,12 +426,30 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
     $('#teamConnectError').textContent='请填写有效的署名'+(mode==='create'?'和团队名称':'')
     return
    }
+   const url=$('#teamGithubUrl').value.trim()
+   if(mode==='github'&&!/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)[a-z0-9-]+\/[a-z0-9_.-]+\/?$/i.test(url)){
+    $('#teamConnectError').textContent='请填写不含令牌的 GitHub HTTPS 或 SSH 仓库地址。';return
+   }
    dialog.close();busy=true;message='正在连接团队…';error='';emitChange()
-   send('teamConnect',{mode,author,name})
+   send('teamConnect',mode==='github'?{mode,author,url,protocol:$('#teamGithubProtocol').value}:{mode,author,name})
   }
  }
  function bind(){
   bindConnect()
+  const removeDialog=$('#teamRemoveDialog')
+  if(removeDialog){
+   const closeRemove=()=>{removeTarget=[];if(removeDialog.open)removeDialog.close()}
+   $('#teamRemoveCancel').onclick=closeRemove
+   $('#teamRemoveClose').onclick=closeRemove
+   $('#teamRemoveConfirm').onclick=()=>{
+    if(busy||!removeTarget.length)return
+    const ids=removeTarget;removeTarget=[]
+    removeDialog.close()
+    for(const id of ids){pendingRemove.add(id);selection.delete(id)}
+    selectionChanged()
+    preview('preview')
+   }
+  }
   const dialog=$('#teamRowDialog');if(!dialog)return
   $('#teamRowClose')?.addEventListener('click',()=>dialog.close())
  }
@@ -379,5 +471,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,localRows=()=>[],pers
   const key=JSON.stringify([String(table).toLowerCase(),String(field).toLowerCase()])
   return Object.prototype.hasOwnProperty.call(payload.bindings,key)
  }
- return {page,receive,click,filterBy,bind,canClose,selectForReview,viewRow,configured,rows,rules,books,bindings,lineage,mergedRows,mergedRules,mergedLineage,mergedBooks,codebookData,count,bookIds,hasTeamField}
+ function hasRow(id){return payload.rows.some(r=>r.id===id)}
+ function hasLineage(id){return Object.prototype.hasOwnProperty.call(payload.lineage,id)}
+ return {page,receive,click,filterBy,write,bind,canClose,selectForReview,viewRow,configured,rows,rules,books,bindings,lineage,mergedRows,mergedRules,mergedLineage,mergedBooks,codebookData,count,bookIds,hasTeamField,hasRow,hasLineage}
 }

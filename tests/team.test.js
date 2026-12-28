@@ -130,7 +130,7 @@ test('team sync page offers quick snippet selection and sends the selection with
  const action=sent.at(-1)
  assert.equal(action[0],'teamSync')
  assert.deepEqual(action[1].selection,['doc1'])
- assert.deepEqual(action[1].remove,['sql1'])
+ assert.deepEqual(action[1].remove,[])
  assert.ok(changed>0)
 })
 
@@ -179,7 +179,7 @@ test('team sync page filters snippets by kind and status with quick selection ac
  assert.match(team.page(''),/已选 2 \/ 可选 3/)
  team.click({dataset:{team:'sync'}})
  assert.deepEqual(sent.at(-1)[1].selection.slice().sort(),['doc1','sql2'])
- assert.deepEqual(sent.at(-1)[1].remove,['sql1'])
+ assert.deepEqual(sent.at(-1)[1].remove,[])
  assert.equal(sent.at(-1)[1].mode,'preview')
 })
 
@@ -272,4 +272,45 @@ test('team repository details distinguish local shared drive from remote Git ori
  team.receive('teamLoaded',{...base,state:{branch:'main',upstream:'origin/main',remote:'ssh://git@git.example.com/team/content.git'}})
  html=team.page('')
  assert.match(html,/远程 Git 仓库/)
+})
+
+test('GitHub verification targets the displayed clone and the review disables read-only uploads',()=>{
+ const sent=[]
+ const team=createTeam({$:()=>null,send:(op,data)=>sent.push({op,...data}),esc:String,toast:()=>{},icon:()=>''})
+ const remote='git@github.com:example/knowledge.git',repo='/tmp/team'
+ const payload={configured:true,path:repo,manifest:{teamName:'Test'},state:{branch:'main',upstream:'origin/main',remote}}
+ team.receive('teamLoaded',payload)
+ team.click({dataset:{team:'details'}})
+ assert.match(team.page(),/data-team="verify"/)
+ team.click({dataset:{team:'verify'}})
+ assert.deepEqual(sent.at(-1),{op:'teamSync',mode:'verify',remote,repo})
+ team.receive('teamSyncResult',{mode:'verify',ok:true,payload})
+ team.click({dataset:{team:'sync'}})
+ team.receive('teamSyncResult',{mode:'preview',ok:true,payload,review:{
+  github:{name:'example/knowledge',writable:false},outgoing:['local commit'],pending:['A rows/a.json'],changes:[],downloaded:0
+ }})
+ assert.match(team.page(),/GitHub 私有仓库 · example\/knowledge · 账号只读/)
+ assert.match(team.page(),/data-team="confirm" disabled/)
+})
+
+test('direct team edits require confirmation and release the editor on host errors',async()=>{
+ const elements={'#teamWriteDialog':{showModal(){this.open=true},close(){this.open=false}}}
+ const sent=[]
+ const team=createTeam({$:key=>elements[key]??={},send:(op,data)=>sent.push({op,...data}),esc:String,toast:()=>{},icon:()=>''})
+ const remote='git@github.com:example/knowledge.git'
+ team.receive('teamLoaded',{configured:true,path:'/tmp/team',manifest:{teamName:'Test'},state:{remote,lastCommit:'abc1234',branch:'main'}})
+ const files={'standards/a.json':{id:'a',name:'标准',sql:'x=1'}}
+ const cancelled=team.write(files)
+ assert.equal(sent.length,0)
+ elements['#teamWriteCancel'].onclick()
+ assert.equal((await cancelled).ok,false)
+ const pending=team.write(files)
+ elements['#teamWriteConfirm'].onclick()
+ assert.equal(sent.length,1)
+ assert.equal(sent[0].op,'teamWrite')
+ assert.equal(sent[0].head,'abc1234')
+ assert.equal(sent[0].remote,remote)
+ team.receive('teamError','权限不足')
+ assert.deepEqual(await pending,{ok:false,message:'权限不足'})
+ assert.ok(team.canClose())
 })

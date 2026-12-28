@@ -189,7 +189,7 @@ test('desktop host auto-syncs data management and applies quick snippet selectio
  assert.equal(result.ok,true,result.message)
  assert.equal(JSON.parse(fs.readFileSync(path.join(repo,'standards','rule1.json'),'utf8')).name,'团队更新后口径')
  files=git(['ls-files'],repo).trim().split('\n')
- assert.ok(!files.includes('rows/snippet1.json'),'clearing selection removes the shared snippet')
+ assert.ok(files.includes('rows/snippet1.json'),'clearing selection keeps the shared snippet')
  assert.ok(files.includes('rows/ddl1.json'))
  assert.equal(host.teamPayload().standards[0].name,'团队更新后口径')
  fs.rmSync(dataDir,{recursive:true,force:true})
@@ -407,4 +407,103 @@ test('Windows model host handles a local keyless stream and rejects unfinished S
  await host.handle({...generate,token:2})
  assert.equal(events.at(-1)[1].kind,'aiError')
  assert.equal(events.at(-1)[1].token,2)
+})
+
+test('GitHub sync requires a verified private target and protects direct edits across clones',async t=>{
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'queryshelf-github-'))
+ t.after(()=>fs.rmSync(base,{recursive:true,force:true}))
+ const {host}=fixture(path.join(base,'home'))
+ await host.handle({op:'load'})
+ host.dialog.showOpenDialog=async()=>({filePaths:[base]})
+ await host.teamConnect({mode:'create',name:'Test',author:'Alice'})
+ const bare=path.join(base,'QueryShelf-Team.git'),other=path.join(base,'other')
+ const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()
+ const original=host.teamRepoURL(),remote='git@github.com:example/knowledge.git'
+ // Keep actual clone, fetch, commit and push local. Only substitute GitHub's identity and API.
+ const transport=host.gitAsync.bind(host)
+ let visibility='public',push=true,pushes=0,clones=0,dryRuns=0,offline=false
+ host.githubMetadata=async name=>({status:0,stdout:[name,visibility,push,false,'main'].join('\t')})
+ host.gitAsync=async(args,cwd)=>{
+  if(args[0]==='remote'&&args[1]==='get-url')return {status:0,stdout:remote}
+  if(args[0]==='clone'){
+   assert.equal(args.at(-2),remote)
+   clones++
+   return transport([...args.slice(0,-2),bare,'.'],cwd)
+  }
+  if(args[0]==='push'){
+   if(args.includes('--dry-run'))dryRuns++
+   else if(offline)return {status:1,stderr:'disconnected'}
+   else pushes++
+  }
+  return transport(args,cwd)
+ }
+ const connection={mode:'github',author:'Bob',url:'https://github.com/example/knowledge'}
+ await assert.rejects(host.teamConnect({...connection,url:'https://secret@github.com/example/knowledge'}),/仓库地址/)
+ await assert.rejects(host.teamConnect(connection),/私有状态/)
+ assert.equal(host.teamRepoURL(),original)
+ assert.equal(clones,0)
+ visibility='private'
+ await host.teamConnect(connection)
+ const repo=host.teamRepoURL(),head=()=>git(repo,'rev-parse','--short','HEAD')
+ assert.notEqual(repo,original)
+ assert.equal(clones,1)
+ const check=await host.teamSync([],{mode:'verify',repo,remote})
+ assert.equal(check.ok,true,check.message)
+ assert.equal(check.github.writable,true)
+ assert.equal(dryRuns,1)
+ assert.equal(pushes,0)
+ const file='standards/t.json',standard={id:'t',name:'Test',sql:'a=1'}
+ const edit={repo,remote,head:head(),files:{[file]:standard}}
+ push=false
+ assert.match((await host.teamWrite(edit)).message,/没有写权限/)
+ assert.equal(head(),edit.head)
+ push=true
+ const result=await host.teamWrite(edit)
+ assert.equal(result.ok,true,result.message)
+ assert.deepEqual(JSON.parse(git(bare,'show','main:'+file)),standard)
+ assert.match((await host.teamWrite(edit)).message,/已变化/)
+ edit.head=head()
+ assert.equal((await host.teamWrite(edit)).changed,0)
+ git(base,'clone',bare,other)
+ const peerUpdate=text=>{
+  fs.writeFileSync(path.join(other,file),text)
+  git(other,'-c','user.name=Peer','-c','user.email=peer@example.com','commit','-am','peer')
+  git(other,'push')
+ }
+ peerUpdate('{broken')
+ const broken=await host.teamSync([],{mode:'pull'})
+ assert.match(broken.message,/无法解析团队文件/)
+ assert.equal(head(),edit.head)
+ assert.equal(git(repo,'status','--porcelain'),'')
+ peerUpdate(JSON.stringify({...standard,sql:'a=2'}))
+ edit.files[file]=null
+ assert.deepEqual((await host.teamWrite(edit)).conflict,[file])
+ assert.equal(head(),edit.head)
+ assert.equal((await host.teamSync([],{mode:'pull'})).ok,true)
+ edit.head=head()
+ visibility='public'
+ assert.match((await host.teamWrite(edit)).message,/私有状态/)
+ assert.equal(pushes,1)
+ visibility='private'
+ assert.equal((await host.teamWrite(edit)).ok,true)
+ assert.equal(pushes,2)
+ assert.equal(git(bare,'ls-tree','--name-only','main','--',file),'')
+ // A failed push keeps the commit local. Retrying must not duplicate it or
+ // include unreviewed changes from the personal library.
+ offline=true
+ edit.head=head()
+ edit.files[file]=standard
+ const interrupted=await host.teamWrite(edit)
+ assert.equal(interrupted.ok,false)
+ assert.equal(interrupted.committed,true)
+ const saved=head()
+ assert.notEqual(saved,edit.head)
+ offline=false
+ const review=await host.teamSync([],{mode:'preview',repo,remote,management:false})
+ assert.equal(review.review.outgoing.length,1)
+ assert.equal(review.review.changes.length,0)
+ const retry=await host.teamSync([],{mode:'confirm',repo,remote,management:false,token:review.review.token})
+ assert.equal(retry.ok,true,retry.message)
+ assert.equal(git(bare,'rev-parse','--short','main'),saved)
+ assert.equal(pushes,3)
 })

@@ -156,7 +156,7 @@ class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigation
    var next=records
    if ["save","edit","delete","star","tags","restore"].contains(op){try checkIndex()}
    switch op {
-   case "teamConnect","teamChoose","teamSync","teamReload","teamOpenFolder","teamPublish":teamReceive(d)
+   case "teamConnect","teamChoose","teamSync","teamReload","teamOpenFolder","teamPublish","teamWrite":teamReceive(d)
    case "shelfPreferences":
     if let value=d["value"] as? String {UserDefaults.standard.set(value,forKey:"shelfPreferences")}
    case "saveRules":try saveRules(d)

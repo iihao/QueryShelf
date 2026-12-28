@@ -14,7 +14,7 @@ private func teamSanitizedRemote(_ raw:String)->String{
  // to strip; URLComponents would percent-encode their colon.
  if !raw.contains("://"){return raw}
  if var components=URLComponents(string:raw){
-  components.user=nil;components.password=nil
+  components.user=nil;components.password=nil;components.query=nil;components.fragment=nil
   return components.string ?? raw
  }
  return raw
@@ -42,13 +42,20 @@ extension App {
   return obj
  }
 
- func runTeamCommand(_ args:[String],cwd:URL,timeout:TimeInterval=120)->(status:Int32,stdout:String,stderr:String){
+ func runTeamCommand(_ args:[String],cwd:URL,timeout:TimeInterval=120,github:Bool=false)->(status:Int32,stdout:String,stderr:String){
   let process=Process()
-  process.executableURL=URL(fileURLWithPath:"/usr/bin/git")
-  process.arguments=["-c","core.hooksPath=/dev/null","--no-pager"]+args
+  if github{
+   guard let cli=["/opt/homebrew/bin/gh","/usr/local/bin/gh","/usr/bin/gh"].first(where:{fm.isExecutableFile(atPath:$0)}) else{return (-1,"","gh unavailable")}
+   process.executableURL=URL(fileURLWithPath:cli)
+   process.arguments=args
+  }else{
+   process.executableURL=URL(fileURLWithPath:"/usr/bin/git")
+   process.arguments=["-c","core.hooksPath=/dev/null","--no-pager"]+args
+  }
   process.currentDirectoryURL=cwd
   var env=ProcessInfo.processInfo.environment
   env["GIT_TERMINAL_PROMPT"]="0";env["GCM_INTERACTIVE"]="never";env["LC_ALL"]="C";env["LANG"]="C"
+  env["GH_PROMPT_DISABLED"]="1";env["GH_NO_UPDATE_NOTIFIER"]="1"
   process.environment=env
   let out=Pipe(),err=Pipe()
   process.standardOutput=out;process.standardError=err;process.standardInput=FileHandle.nullDevice
@@ -261,8 +268,31 @@ extension App {
   }
   return out
  }
+ func githubConnect(_ d:Row)throws{
+  let root=home.appendingPathComponent("Teams")
+  try directory(root)
+  let folder=root.appendingPathComponent("github-"+UUID().uuidString)
+  try fm.createDirectory(at:folder,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+  let repo=folder.resolvingSymlinksInPath().standardizedFileURL
+  teamBusy=true
+  DispatchQueue.global(qos:.userInitiated).async{
+   do{
+    let result=try self.performTeamSync(repo,input:["repo":repo.path,"request":d])
+    guard result["ok"] as? Bool==true else{throw Failure(result["message"] as? String ?? "无法连接 GitHub")}
+    UserDefaults.standard.set(repo.path,forKey:"teamRepoPath")
+    var data=self.teamPayload()
+    data["github"]=result["github"]
+    let payload=data
+    DispatchQueue.main.async{self.teamBusy=false;self.emit("teamLoaded",payload)}
+   }catch{
+    try? self.fm.removeItem(at:repo)
+    DispatchQueue.main.async{self.teamBusy=false;self.emit("teamError",error.localizedDescription)}
+   }
+  }
+ }
  func teamConnect(_ d:Row)throws{
   guard !teamBusy else{throw Failure("正在同步，请稍候")}
+  if d["mode"] as? String=="github"{return try githubConnect(d)}
   let create=d["mode"] as? String=="create"
   let author=teamTrim(d["author"] as? String ?? ""),name=teamTrim(d["name"] as? String ?? "")
   guard !author.isEmpty,author.count<=60,author.rangeOfCharacter(from:CharacterSet(charactersIn:"<>\n\r"))==nil,
@@ -334,6 +364,10 @@ extension App {
  }
 
  func teamStep(_ repo:URL,_ op:Row)throws->Row{
+  if let name=op["github"] as? String{
+   let result=runTeamCommand(["api","--hostname","github.com","repos/"+name,"--jq","[.full_name,.visibility,.permissions.push,.archived,.default_branch]|@tsv"],cwd:repo,timeout:30,github:true)
+   return ["status":result.status,"stdout":result.stdout]
+  }
   if let args=op["git"] as? [String]{
    let result=runTeamCommand(args,cwd:repo)
    return ["status":result.status,"stdout":result.stdout,"stderr":result.stderr]
@@ -401,12 +435,50 @@ extension App {
   }
  }
 
+ func teamWriteFiles(_ d:Row)->Row{
+  var files=d["files"] as? Row ?? [:]
+  if let bindings=d["bindings"] as? Row,let repo=teamRepoURL(){
+   var existing=[String:String]()
+   let dir=repo.appendingPathComponent("bindings")
+   if let names=try? fm.contentsOfDirectory(atPath:dir.path){
+    for name in names where name.hasSuffix(".json"){
+     if let row=try? readTeamJSON(dir.appendingPathComponent(name)),let key=row["key"] as? String,existing[key]==nil{existing[key]="bindings/"+name}
+    }
+   }
+   for (key,value) in bindings{
+    let rel=existing[key] ?? "bindings/"+digest(Data(key.utf8))+".json"
+    if value is NSNull{files[rel]=NSNull()}
+    else if let bookId=value as? String{files[rel]=["schemaVersion":1,"key":key,"bookId":bookId]}
+   }
+  }
+  return files
+ }
+ func startTeamWrite(_ d:Row)throws{
+  guard !teamBusy else{throw Failure("正在同步，请稍候")}
+  guard let repo=teamRepoURL() else{throw Failure("请先选择本地克隆目录")}
+  _=try readTeamManifest(repo)
+  let files=teamWriteFiles(d)
+  let message=d["message"] as? String ?? "Update team content"
+  let request:Row=["mode":"edit","files":files,"message":message,"head":d["head"] ?? "","repo":d["repo"] ?? "","remote":d["remote"] ?? ""]
+  let input:Row=["repo":repo.path,"auto":Row(),"snippets":Row(),"prior":teamAutoBases()[repo.path] ?? [:],"request":request]
+  teamBusy=true
+  DispatchQueue.global(qos:.userInitiated).async{
+   var result:Row
+   do{result=try self.performTeamSync(repo,input:input)}catch{result=["ok":false,"message":error.localizedDescription]}
+   if result["ok"] as? Bool==true && result["pushed"] as? Bool==true{
+    UserDefaults.standard.set(Date().timeIntervalSince1970*1000,forKey:"teamSync."+digest(Data(repo.path.utf8)))
+   }
+   result["payload"]=self.teamPayload()
+   let response=result
+   DispatchQueue.main.async{self.teamBusy=false;self.emit("teamWriteResult",response)}
+  }
+ }
  func startTeamSync(_ d:Row)throws{
   guard !teamBusy else{throw Failure("正在同步，请稍候")}
   guard let repo=teamRepoURL() else{throw Failure("请先选择本地克隆目录")}
   _=try readTeamManifest(repo)
   let publish=d["op"] as? String=="teamPublish"
-  let mode=publish ? "publish" : (["pull","confirm"].contains(d["mode"] as? String ?? "") ? d["mode"] as! String:"preview")
+  let mode=publish ? "publish" : (["pull","confirm","verify"].contains(d["mode"] as? String ?? "") ? d["mode"] as! String:"preview")
   var request=d
   request["mode"]=mode
   if mode != "confirm"{request.removeValue(forKey:"resolutions")}
@@ -416,7 +488,7 @@ extension App {
   }
   // Capture personal records on the UI thread before starting asynchronous Git.
   var snippets=Row(),auto=Row()
-  if mode != "pull"{
+  if mode != "pull" && mode != "verify"{
    auto=try teamCanonicalAutoFiles()
    for (id,row) in records where teamSafeID(id) && row["ddl"] as? Bool != true{
     snippets["rows/"+id+".json"]=teamCanonicalRow(row,id:id)
@@ -453,6 +525,7 @@ extension App {
   case "teamReload":emitTeamLoaded()
   case "teamOpenFolder":do{try openTeamFolder()}catch{emit("teamError",error.localizedDescription)}
   case "teamPublish":do{try startTeamSync(d)}catch{emit("teamError",error.localizedDescription)}
+  case "teamWrite":do{try startTeamWrite(d)}catch{emit("teamError",error.localizedDescription)}
   default:break
   }
  }

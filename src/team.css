@@ -150,3 +150,12 @@
 #teamConnectDialog footer{justify-content:space-between}
 #teamConnectDialog #teamConnectError{color:#a43b32}
 #teamConnectDialog p{font-size:13px;color:var(--secondary);line-height:1.7;margin:0 0 12px}
+#ruleTarget:not([hidden]){display:flex;align-items:center;margin-top:12px;font-size:13px}
+#ruleDestination,#teamGithubFields select{margin-left:12px;padding:5px 10px;border:1px solid var(--line);border-radius:7px}
+.teamVerified{display:flex;gap:6px;align-items:center;color:var(--green);font-size:12px;overflow-wrap:anywhere}
+#teamRemoveDialog,#teamWriteDialog{width:min(510px,92vw)}
+#teamRemoveDialog h2,#teamWriteDialog h2{font-size:17px}
+#teamRemoveDialog p,#teamWriteDialog p{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#teamWriteContent{line-height:1.65;margin-top:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto;background:var(--sidebar);border-radius:8px;padding:12px;font-size:12px;user-select:text}
+.teamFilters [data-team=remove-shared]:not(:disabled){color:#a53d2e}
+#teamRemoveConfirm{background:#a53d2e}

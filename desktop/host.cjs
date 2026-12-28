@@ -32,6 +32,7 @@ const ERROR_KINDS = {
   teamReload: 'teamError',
   teamOpenFolder: 'teamError',
   teamPublish: 'teamError',
+  teamWrite: 'teamError',
 }
 
 const ensureDir = dir => fs.mkdirSync(dir, { recursive: true })
@@ -590,7 +591,7 @@ class Host {
     state.branch = String(this.gitSync(['branch', '--show-current'], repo).stdout || '').trim()
     const remote = this.gitSync(['remote', 'get-url', 'origin'], repo)
     if (remote.status === 0) {
-      state.remote = String(remote.stdout || '').trim().replace(/^((?:https?|ssh|git):\/\/)[^/@]+@/i, '$1')
+      state.remote = String(remote.stdout || '').trim().split(/[?#]/)[0].replace(/^((?:https?|ssh|git):\/\/)[^/@]+@/i, '$1')
     }
     const upstream = this.gitSync(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], repo)
     if (upstream.status === 0) {
@@ -769,6 +770,43 @@ class Host {
     return {}
   }
 
+  async githubMetadata(name,repo) {
+    return execFileP('gh',['api','--hostname','github.com','repos/'+name,
+      '--jq','[.full_name,.visibility,.permissions.push,.archived,.default_branch]|@tsv'],
+      {cwd:repo,timeout:30000,env:{GH_PROMPT_DISABLED:'1',GH_NO_UPDATE_NOTIFIER:'1'}})
+  }
+
+  async runTeamEngine(input) {
+    const {repo}=input
+    const engine=teamEngine.run(input,canonicalHash)
+    let reply=engine.next()
+    while (!reply.done) {
+      const op=reply.value
+      let value
+      try {
+        if (op.github) {
+          value = await this.githubMetadata(op.github,repo)
+        } else value=op.git ? await this.gitAsync(op.git,repo) : this.teamStep(repo,op)
+      } catch (error) { value={error:error.message} }
+      reply=engine.next(value)
+    }
+    return reply.value
+  }
+
+  async githubConnect(d) {
+    const root=path.join(this.dataDir,'Teams')
+    ensureDir(root)
+    const repo=fs.mkdtempSync(path.join(fs.realpathSync(root),'github-'))
+    const result=await this.runTeamEngine({repo,request:{mode:'github',url:d.url,author:d.author,protocol:d.protocol}})
+    if (!result.ok) {
+      fs.rmSync(repo,{recursive:true,force:true})
+      throw Error(result.message)
+    }
+    this.settings.teamRepoPath=repo
+    this.saveSettings()
+    this.emit('teamLoaded',{...this.teamPayload(),github:result.github})
+  }
+
   async teamConnect(d) {
     if (this.teamSyncing) throw Error('正在同步，请稍候')
     const create = d.mode === 'create'
@@ -776,6 +814,7 @@ class Host {
     if (!author || author.length>60 || /[<>\r\n]/.test(author) || (create && (!name || name.length>80))) throw Error('请填写有效的署名和团队名称')
     this.teamSyncing = true
     try {
+      if (d.mode==='github') return await this.githubConnect(d)
       const result = await this.dialog.showOpenDialog({properties:['openDirectory'], title:create?'选择新团队库的共享父目录':'选择共享目录中的 QueryShelf-Team.git'})
       if (result.canceled || !result.filePaths?.length) { this.emit('teamConnectCancelled',{}); return }
       const folder = fs.realpathSync(result.filePaths[0])
@@ -837,22 +876,14 @@ class Host {
     this.readTeamManifest(repo)
     this.teamSyncing = true
     try {
-      const snippets = {}, auto = request.mode === 'pull' ? {} : this.teamAutoFiles()
-      if (request.mode !== 'pull') for (const [id,row] of Object.entries(this.records)) {
+      const readOnly = ['pull','verify'].includes(request.mode)
+      const snippets = {}, auto = readOnly ? {} : this.teamAutoFiles()
+      if (!readOnly) for (const [id,row] of Object.entries(this.records)) {
         if (!row.ddl && safeTeamId(id)) snippets['rows/'+id+'.json'] = this.canonicalRow(row,id)
       }
       const prior = this.settings.teamAutoBases?.[repo] || {}
-      const engine = teamEngine.run({repo, prior, auto, snippets, request:{...request,selection}},canonicalHash)
-      let reply = engine.next()
-      while (!reply.done) {
-        const op = reply.value
-        let value
-        try { value = op.git ? await this.gitAsync(op.git,repo) : this.teamStep(repo,op) }
-        catch (error) { value = {error:error.message} }
-        reply = engine.next(value)
-      }
-      const result = reply.value
-      if (result.ok && !result.review && request.mode !== 'publish') {
+      const result = await this.runTeamEngine({repo, prior, auto, snippets, request:{...request,selection}})
+      if (result.ok && !result.review && !['publish','verify'].includes(request.mode)) {
         this.settings.teamSyncTimes = {...this.settings.teamSyncTimes,[repo]:Date.now()}
         this.saveSettings()
       }
@@ -865,6 +896,51 @@ class Host {
     const result = await this.teamSync([d.id], {mode:'publish'})
     this.emit('teamPublishResult',result)
     this.emitTeamLoaded()
+  }
+
+  // Map binding edits keyed by field key to the team repository's
+  // bindings/<hash>.json files, reusing an existing file when present.
+  teamWriteFiles(d) {
+    const repo = this.teamRepoURL()
+    const files = {...(isObject(d.files) ? d.files : {})}
+    if (!isObject(d.bindings)) return files
+    const existing = new Map()
+    for (const name of this.teamFiles(path.join(repo, 'bindings'))) {
+      try {
+        const row = JSON.parse(this.teamRead(path.join(repo, 'bindings', name)))
+        if (typeof row.key === 'string' && !existing.has(row.key)) existing.set(row.key, 'bindings/' + name)
+      } catch {}
+    }
+    for (const [key, bookId] of Object.entries(d.bindings)) {
+      const rel = existing.get(key) || 'bindings/' + sha256(key) + '.json'
+      files[rel] = bookId === null ? null : { schemaVersion: 1, key, bookId: String(bookId) }
+    }
+    return files
+  }
+
+  async teamWrite(d) {
+    let locked = false
+    try {
+      if (this.teamSyncing) throw Error('正在同步，请稍候')
+      const repo = this.teamRepoURL()
+      if (!repo) throw Error('请先选择本地克隆目录')
+      this.readTeamManifest(repo)
+      this.teamSyncing = true
+      locked = true
+      const files = this.teamWriteFiles(d)
+      const result = await this.runTeamEngine({repo,prior:{},auto:{},snippets:{},request:{
+        mode:'edit',files,message:d.message||'Update team content',head:d.head,repo:d.repo,remote:d.remote
+      }})
+      if (result.ok && result.pushed) {
+        this.settings.teamSyncTimes = {...(this.settings.teamSyncTimes || {}), [repo]: Date.now()}
+        this.saveSettings()
+      }
+      return result
+    } catch (error) {
+      return {ok: false, message: error.message || String(error)}
+    } finally {
+      if (locked) this.teamSyncing = false
+    }
   }
 
   async handle(d) {
@@ -996,8 +1072,8 @@ class Host {
           await this.teamChoose()
           break
         case 'teamSync': {
-          const mode = ['pull','confirm'].includes(d.mode) ? d.mode : 'preview'
-          const result = await this.teamSync(d.selection, {mode, management:d.management, remove:d.remove,
+          const mode = ['pull','verify','confirm'].includes(d.mode) ? d.mode : 'preview'
+          const result = await this.teamSync(d.selection, {mode,remote:d.remote,repo:d.repo,management:d.management, remove:d.remove,
             token:d.token, resolutions:mode==='confirm' ? d.resolutions : {}})
           this.emit('teamSyncResult',{...result, mode, payload:this.teamPayload()})
           break
@@ -1013,6 +1089,11 @@ class Host {
         case 'teamPublish':
           await this.teamPublish(d)
           break
+        case 'teamWrite': {
+          const result = await this.teamWrite(d)
+          this.emit('teamWriteResult',{...result, payload:this.teamPayload()})
+          break
+        }
         default:
           break
       }
