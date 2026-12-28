@@ -222,6 +222,7 @@ class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigation
     r["file"]="\(safe)-\(uid.prefix(8)).\(k.lowercased())"
     guard valid(r) else{emit("error","保存内容格式无效，未保存");return}
     if let tags=r["tags"] as? [String],!tagsOK(tags){emit("error","标签格式无效，未保存");return}
+    if let source=r["teamSourceId"] as? String,!source.isEmpty,records.values.contains(where:{$0["teamSourceId"] as? String==source}){emit("error","该团队片段已加入我的片段，未重复保存");return}
     let url=file(r)
     try directory(url.deletingLastPathComponent())
     try keep(r,"归档")

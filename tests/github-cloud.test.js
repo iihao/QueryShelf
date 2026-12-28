@@ -41,7 +41,14 @@ function fixture(t) {
    if (p.startsWith('/user/installations?'))return response({installations:[{id:1,permissions:{contents:'write'}}]})
    if (p.startsWith('/user/installations/1/repositories?'))return response({repositories:[repo,{...repo,id:10,private:false,visibility:'public'}]})
    if (p===base)return response(repo)
-   if (p===base+'/commits?sha=main&per_page=12')return response([{sha:sha(server.head),commit:{author,message:'test',tree:{sha:sha(server.tree)}}}])
+   if (p===base+'/commits?sha=main&per_page=12'){
+    const list=[]
+    for (let n=server.head;n>=1&&list.length<12;n--) {
+     const tree=server.commitTrees[n] ?? (n===server.head?server.tree:null)
+     if (tree) list.push({sha:sha(n),commit:{author,message:n===server.head?'test':'prior',tree:{sha:sha(tree)}}})
+    }
+    return response(list)
+   }
    if (method==='GET'&&p.startsWith(base+'/git/commits/')){
     const n=Number(p.slice((base+'/git/commits/').length)),tree=server.commitTrees[n]
     if (!tree)return {status:404,data:{message:'Not Found'}}

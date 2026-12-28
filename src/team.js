@@ -30,6 +30,13 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
   emitChange()
  }
  function localRowMap(){return new Map(localRows().map(r=>[r.id,r]))}
+ function alreadyLocal(id){
+  const rows=localRows()
+  if(rows.some(r=>r.id===id||r.teamSourceId===id))return true
+  const team=payload.rows.find(r=>r.id===id)
+  if(!team)return false
+  return rows.some(r=>!r.teamSourceId&&r.kind===team.kind&&r.name===team.name&&String(r.body??r.raw)===String(team.body??team.raw)&&String(r.raw??r.body)===String(team.raw??team.body))
+ }
  function candidateRows(){
   const personal=localRows().filter(r=>!r.ddl)
   const map=new Map(personal.map(r=>[r.id,r]))
@@ -178,11 +185,10 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
  }
  function libraryPanel(q){
   const items=libraryItems(q)
-  const local=localRowMap()
-  const selectable=items.filter(r=>!local.has(r.id))
+  const selectable=items.filter(r=>!alreadyLocal(r.id))
   const currentPicked=selectable.filter(r=>browsePicks.has(r.id)).length
   const allCurrent=selectable.length>0&&currentPicked===selectable.length
-  const pickedCount=[...browsePicks].filter(id=>payload.rows.some(r=>r.id===id)&&!local.has(id)).length
+  const pickedCount=[...browsePicks].filter(id=>payload.rows.some(r=>r.id===id)&&!alreadyLocal(id)).length
   const toolbar='<div class="tableFilters teamFilters teamBrowseTools">'+
    '<button data-team="browse-all"'+(busy||!selectable.length?' disabled':'')+'>'+(allCurrent?'取消当前结果':'全选当前结果')+'</button>'+
    '<button data-team="browse-none"'+(busy||!pickedCount?' disabled':'')+'>清空选择</button>'+
@@ -191,7 +197,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
   const headCheck='<button data-team="browse-all" role="checkbox" aria-checked="'+(allCurrent?'true':currentPicked?'mixed':'false')+'" title="'+(allCurrent?'取消当前结果':'全选当前结果')+'" aria-label="'+(allCurrent?'取消当前结果':'全选当前结果')+'"'+(busy||!selectable.length?' disabled':'')+'>'+checkbox(allCurrent?'true':currentPicked?'mixed':false)+'</button>'
   const list=items.slice(0,limit).map(r=>{
    const picked=browsePicks.has(r.id)
-   const check=local.has(r.id)
+   const check=alreadyLocal(r.id)
     ?'<span class="teamRowCheck" title="已在本地片段" aria-hidden="true"></span>'
     :'<button class="teamRowCheck" data-browsepick="'+esc(r.id)+'" role="checkbox" aria-checked="'+picked+'" title="'+(picked?'取消选择':'选择')+'"'+(busy?' disabled':'')+'>'+checkbox(picked)+'</button>'
    return '<div class="teamRow'+(picked?' selected':'')+'">'+check+
@@ -414,13 +420,13 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
    }
    if(d.team==='pick-none'){selection.clear();selectionChanged();return true}
    if(d.browsepick!=null){
-    if(busy||review||localRowMap().has(d.browsepick)||!payload.rows.some(r=>r.id===d.browsepick))return true
+    if(busy||review||alreadyLocal(d.browsepick)||!payload.rows.some(r=>r.id===d.browsepick))return true
     if(browsePicks.has(d.browsepick))browsePicks.delete(d.browsepick);else browsePicks.add(d.browsepick)
     emitChange();return true
    }
    if(d.team==='browse-all'){
     if(busy||review)return true
-    const selectable=libraryItems(query).filter(r=>!localRowMap().has(r.id))
+    const selectable=libraryItems(query).filter(r=>!alreadyLocal(r.id))
     const all=selectable.length>0&&selectable.every(r=>browsePicks.has(r.id))
     for(const r of selectable){if(all)browsePicks.delete(r.id);else browsePicks.add(r.id)}
     emitChange();return true
@@ -428,8 +434,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
    if(d.team==='browse-none'){if(busy||review)return true;browsePicks.clear();emitChange();return true}
    if(d.team==='adopt-selected'){
     if(busy||review)return true
-    const local=localRowMap()
-    const chosen=[...browsePicks].filter(id=>!local.has(id)).map(id=>payload.rows.find(r=>r.id===id)).filter(Boolean).map(personalCopy)
+    const chosen=[...browsePicks].filter(id=>!alreadyLocal(id)).map(id=>payload.rows.find(r=>r.id===id)).filter(Boolean).map(personalCopy)
     if(!chosen.length)return true
     browsePicks.clear()
     send('saveMany',{rows:chosen})
@@ -459,7 +464,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
   return false
  }
  function personalCopy(row){
-  return {kind:row.kind,name:row.name,body:row.body,raw:typeof row.raw==='string'?row.raw:row.body,ddl:row.ddl===true,refs:[],tips:[]}
+  return {kind:row.kind,name:row.name,body:row.body,raw:typeof row.raw==='string'?row.raw:row.body,ddl:row.ddl===true,refs:[],tips:[],teamSourceId:row.id}
  }
  function viewRow(id){
   const row=payload.rows.find(r=>r.id===id);if(!row)return
@@ -473,11 +478,11 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
   edit.onclick=()=>{dialog.close();editLineage(id)}
   const adopt=$('#teamRowAdopt')
   if(adopt){
-   const local=localRowMap().has(row.id)
+   const local=alreadyLocal(row.id)
    adopt.hidden=local||!!review||busy
    adopt.disabled=local||!!review||busy
    adopt.onclick=()=>{
-    if(busy||review||localRowMap().has(row.id))return
+    if(busy||review||alreadyLocal(row.id))return
     dialog.close()
     send('save',{row:personalCopy(row)})
    }

@@ -1123,6 +1123,10 @@ class Host {
       this.emit('error', '保存内容格式无效，未保存')
       return
     }
+    if (typeof row.teamSourceId === 'string' && row.teamSourceId && Object.values(this.records).some(r => r.teamSourceId === row.teamSourceId)) {
+      this.emit('error', '该团队片段已加入我的片段，未重复保存')
+      return
+    }
     const next = { ...this.records }
     const uid = crypto.randomUUID()
     const safe = safeName(row.name)
@@ -1160,9 +1164,11 @@ class Host {
         if (!Array.isArray(item.refs)) item.refs = []
         if (!Array.isArray(item.tips)) item.tips = []
         if (!validWindowsName(item.file)) throw Error('文件名无效或过长')
+        if (typeof item.teamSourceId === 'string' && item.teamSourceId && Object.values(next).some(r => r.teamSourceId === item.teamSourceId)) continue
         const target = this.filePath(item)
         next[uid] = item; created.push(item); targets.push({ item, target })
       }
+      if (!created.length) { this.emit('savedBatch', []); return }
       for (const { item, target } of targets) {
         ensureDir(path.dirname(target))
         this.keep(item, '归档')

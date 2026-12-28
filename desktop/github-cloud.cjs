@@ -181,7 +181,14 @@ module.exports = function githubCloud({resource,githubName,validate,plan}) {
       if (join||r.mode==='pull'||r.mode==='preview') checked(yield {cache})
       if (join||r.mode==='pull') return {ok:true,github,downloaded,message:'已更新 '+downloaded+' 个文件，未上传个人资料。'}
       if (r.mode==='rollback') {
-        const target=oid(r.target)
+        const rawTarget=String(r.target||'').trim()
+        let target=''
+        if (/^[0-9a-f]{40}$/i.test(rawTarget)) target=rawTarget.toLowerCase()
+        else if (/^[0-9a-f]{7,40}$/i.test(rawTarget)) {
+          const match=latest.find(v=>v.sha.toLowerCase().startsWith(rawTarget.toLowerCase()))
+          if (!match) throw Error('目标版本不在最近提交中，请先拉取刷新活动记录。')
+          target=oid(match.sha)
+        } else throw Error('无效的回滚版本。')
         const targetCommit=yield* api(base+'/git/commits/'+target)
         const targetVersion={commit:{tree:{sha:oid(targetCommit.tree?.sha)}}}
         const targetSnap=yield* snapshot(api,base,targetVersion,null,access)

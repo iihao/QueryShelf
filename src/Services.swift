@@ -278,8 +278,10 @@ extension App {
    if r["tips"]==nil{r["tips"]=[String]()}
    guard valid(r) else{throw Failure("保存内容格式无效，未保存")}
    if let tags=r["tags"] as? [String],!tagsOK(tags){throw Failure("标签格式无效，未保存")}
+   if let source=r["teamSourceId"] as? String,!source.isEmpty,next.values.contains(where:{$0["teamSourceId"] as? String==source}){continue}
    created.append(r);next[uid]=r
   }
+  guard !created.isEmpty else{emit("savedBatch",[Row]());return}
   do{
    for r in created{
     let url=file(r)

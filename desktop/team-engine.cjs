@@ -176,6 +176,7 @@ function* run(input, hash) {
     let head = yield* git('rev-parse','HEAD')
     const before = head
     if (editing && (!r.remote || !r.head || !head.startsWith(r.head) || r.repo!==input.repo)) throw Error('团队库已变化，请重新读取并核对后再编辑。')
+    if (r.mode==='rollback' && r.head && !head.startsWith(r.head)) throw Error('团队库已变化，请重新读取后再回滚。')
     let origin = '', outgoing = [], pending = [], github=null
     if (r.mode !== 'publish') {
       const up = yield* git('rev-parse','--abbrev-ref','--symbolic-full-name','@{u}')
@@ -201,6 +202,7 @@ function* run(input, hash) {
       const [ahead,behind] = (yield* git('rev-list','--left-right','--count','HEAD...@{u}')).split(/\s+/).map(Number)
       if ((editing||r.mode==='rollback') && ahead) throw Error('本机已有待上传提交。请先到团队同步页预览并处理，避免一并上传。')
       if (behind) {
+        if (r.mode==='rollback') throw Error('团队已有新提交，请先拉取并核对后再回滚。')
         const target=yield* git('rev-parse','@{u}')
         const base=ahead ? yield* git('merge-base','HEAD',target) : head
         if (editing) {
@@ -250,13 +252,21 @@ function* run(input, hash) {
       const restore=(yield* git('diff','--name-only','--diff-filter=ACMRT',head,target,'--',...dirs)).split('\n').filter(Boolean)
       const remove=(yield* git('diff','--name-only','--diff-filter=D',head,target,'--',...dirs)).split('\n').filter(Boolean)
       if (!restore.length&&!remove.length) return {ok:true,changed:0,pushed:false,message:'团队内容已在该版本。'}
-      for (let i=0;i<restore.length;i+=60) yield* git('checkout',target,'--',...restore.slice(i,i+60))
-      for (let i=0;i<remove.length;i+=60) yield* git('rm','-q','--',...remove.slice(i,i+60))
-      parseFiles(yield* read())
-      const staged=(yield* git('diff','--cached','--name-only','--no-renames')).split('\n').filter(Boolean)
+      let staged=[]
+      try {
+        for (let i=0;i<restore.length;i+=60) yield* git('checkout',target,'--',...restore.slice(i,i+60))
+        for (let i=0;i<remove.length;i+=60) yield* git('rm','-q','--',...remove.slice(i,i+60))
+        parseFiles(yield* read())
+        staged=(yield* git('diff','--cached','--name-only','--no-renames')).split('\n').filter(Boolean)
+        if (staged.length) {
+          yield* git('commit','-m','Rollback team content to '+target.slice(0,7))
+          committed=true
+        }
+      } catch (err) {
+        if (!committed) { try { yield* git('reset','--hard','HEAD') } catch {} }
+        throw err
+      }
       if (!staged.length) return {ok:true,changed:0,pushed:false,message:'团队内容已在该版本。'}
-      yield* git('commit','-m','Rollback team content to '+target.slice(0,7))
-      committed=true
       if (github) yield* privateRepo(github.name,true)
       try { yield* git('push','--no-follow-tags','origin','HEAD:refs/heads/'+branch) }
       catch (err) { throw Error('回滚已在本地提交，但推送失败：'+(err.message||String(err))) }

@@ -785,6 +785,7 @@ async function persist(){
  }else {row={...current};delete row.analysis}
  row.file=file;row.name=file===current.file?current.name:name
  row.modified=Date.now()
+ if(current.teamSourceId)row.teamSourceId=current.teamSourceId
  const {kind,data}=await new Promise(resolve=>{replyEdit=resolve;send('edit',{id:current.id,row})})
  if(kind==='editError')throw Error(data)
  rows[rows.indexOf(current)]=data

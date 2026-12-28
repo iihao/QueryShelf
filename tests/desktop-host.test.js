@@ -61,14 +61,21 @@ test('desktop host loads, saves, edits, tags, trashes, restores and restores ver
 test('desktop host saves multiple imported rows in one batch',async()=>{
  const {dataDir,events,host}=fixture()
  await host.handle({op:'load'})
- await host.handle({op:'saveMany',rows:[{kind:'SQL',name:'导入查询',body:'select 1;'},{kind:'MD',name:'导入说明',body:'# 说明'}]})
+ await host.handle({op:'saveMany',rows:[{kind:'SQL',name:'导入查询',body:'select 1;',teamSourceId:'t1'},{kind:'MD',name:'导入说明',body:'# 说明',teamSourceId:'t2'}]})
  const batch=events.findLast(([kind])=>kind==='savedBatch')[1]
  assert.equal(batch.length,2)
  assert.ok(batch.every(row=>fs.existsSync(host.filePath(row))))
  assert.equal(Object.keys(host.records).length,2)
+ await host.handle({op:'saveMany',rows:[{kind:'SQL',name:'导入查询',body:'select 1;',teamSourceId:'t1'},{kind:'SQL',name:'新片段',body:'select 2;',teamSourceId:'t3'}]})
+ assert.equal(events.findLast(([kind])=>kind==='savedBatch')[1].length,1)
+ assert.equal(Object.keys(host.records).length,3)
+ await host.handle({op:'save',row:{kind:'SQL',name:'导入查询',body:'select 1;',teamSourceId:'t1'}})
+ assert.equal(events.at(-1)[0],'error')
+ assert.match(events.at(-1)[1],/未重复保存/)
+ assert.equal(Object.keys(host.records).length,3)
  await host.handle({op:'saveMany',rows:[]})
  assert.equal(events.at(-1)[0],'error')
- assert.equal(Object.keys(host.records).length,2)
+ assert.equal(Object.keys(host.records).length,3)
  fs.rmSync(dataDir,{recursive:true,force:true})
 })
 
