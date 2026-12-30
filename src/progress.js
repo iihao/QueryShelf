@@ -42,9 +42,15 @@ export function progress($){
   const seconds=Math.floor((performance.now()-last)/1000)
   $('#latency').textContent=seconds>=10?'已等待 '+seconds+' 秒没有新内容，可继续等待或停止。':''
  }
- function line(title,text){
+ function line(title,text,evidence){
   const dt=document.createElement('dt'),dd=document.createElement('dd')
-  dt.textContent=title;dd.textContent=text
+  dt.textContent=title
+  if(evidence){
+   const detail=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre')
+   summary.textContent=text
+   detail.ontoggle=()=>{if(detail.open)pre.textContent=evidence}
+   detail.append(summary,pre);dd.append(detail)
+  }else dd.textContent=text
   log.append(dt,dd)
  }
  function phase(n,title,hint){
@@ -58,10 +64,11 @@ export function progress($){
   panel.hidden=false;panel.dataset.mode='active';log.replaceChildren();details.open=false
   live.textContent='';live.hidden=true;$('#sql').hidden=false
   line('生成配置',dialect+' · '+model)
-  const counts=['标准口径','表结构','表血缘','历史 SQL'].map(k=>[k,refs.filter(x=>x.type===k)])
-  const summary=counts.map(([k,a])=>k+' '+a.length+' 项').join(' · ')
+  const kind=r=>r.type==='历史 SQL'?'已有数据集':r.type
+  const types=[...new Set(refs.map(kind))]
+  const summary=types.map(k=>k+' '+refs.filter(x=>kind(x)===k).length+' 项').join(' · ')||'无本地参考'
   line('选中参考',summary)
-  for(const r of refs)line(r.type,r.name+(r.preview?'　'+r.preview:''))
+  for(const r of refs)line(kind(r),r.name+(r.preview?'　'+r.preview:''),r.text)
   $('#processLog summary').textContent='查看参考与进度'
   phase(0,'正在准备请求',summary)
   timer=setInterval(tick,200)
@@ -93,13 +100,14 @@ export function progress($){
   $('#latency').textContent=''
   $('#processLog summary').textContent=ok?'查看生成依据与 SQL 结构':'查看请求记录'
  }
- function complete(sql){
+ function complete(sql,changed=false){
   let facts=[]
   try{facts=describeSQL(sql)}catch{line('结构解析','未能解析，请核对 SQL 原文。')}
   for(const [title,text] of facts)line(title,text)
   const tables=facts.filter(([t])=>t.endsWith('表')).map(x=>x[1]).join('、')
   const outline=facts.filter(([t])=>!t.endsWith('表')).map(x=>x[0]).filter((v,i,a)=>i===a.indexOf(v)).join('、')
-  end(true,'SQL 已生成',sql.split('\n').length+' 行'+(tables?' · '+tables:'')+(outline?' · '+outline:''))
+  end(true,changed?'请核对来源表':'SQL 已生成',sql.split('\n').length+' 行'+(tables?' · '+tables:'')+(outline?' · '+outline:''))
+  if(changed)panel.dataset.mode='review'
  }
  return {begin,network,preview,complete,end,reset(){if(!started)panel.hidden=true}}
 }

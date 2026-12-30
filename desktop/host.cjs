@@ -587,11 +587,13 @@ class Host {
   }
 
   teamState(repo) {
-    const state = { git: false, dirty: 0, branch: '', upstream: '', ahead: 0, behind: 0, lastCommit: '', lastCommitAt: 0, lastSync: Number(this.settings.teamSyncTimes?.[repo]) || 0, remote: '' }
+    const state = { git: false, dirty: 0, branch: '', upstream: '', ahead: 0, behind: 0, lastCommit: '', lastCommitAt: 0, lastSync: Number(this.settings.teamSyncTimes?.[repo]) || 0, remote: '', author: '' }
     const inside = this.gitSync(['rev-parse', '--is-inside-work-tree'], repo)
     if (inside.status !== 0 || String(inside.stdout || '').trim() !== 'true') return state
     state.git = true
     state.branch = String(this.gitSync(['branch', '--show-current'], repo).stdout || '').trim()
+    const author = this.gitSync(['config', '--local', 'user.name'], repo)
+    if (author.status === 0) state.author = String(author.stdout || '').trim()
     const remote = this.gitSync(['remote', 'get-url', 'origin'], repo)
     if (remote.status === 0) {
       state.remote = String(remote.stdout || '').trim().split(/[?#]/)[0].replace(/^((?:https?|ssh|git):\/\/)[^/@]+@/i, '$1')
@@ -696,12 +698,14 @@ class Host {
   }
 
   canonicalRow(row, id) {
-    return {
+    const out = {
       schemaVersion: 1, id, kind: row.kind, name: row.name, body: row.body,
       raw: typeof row.raw === 'string' ? row.raw : row.body,
       ddl: row.ddl === true, time: row.time || 0,
       ...(Number.isFinite(row.modified) ? { modified: row.modified } : {}),
     }
+    if (typeof row.createdBy === 'string' && row.createdBy.trim()) out.createdBy = row.createdBy.trim()
+    return out
   }
 
   teamAutoFiles() {

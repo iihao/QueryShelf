@@ -27,7 +27,17 @@ function validate(files) {
 
 // Keep independent fingerprints for personal and accepted team copies. Choosing
 // the team copy never changes the personal library or republishes it on retry.
-function plan(input, files, hash) {
+// Record the original creator of a team row; updates keep the existing creator.
+function stampCreator(path, obj, existing, creator) {
+  if (!path.startsWith('rows/') || !obj || typeof obj !== 'object' || Array.isArray(obj)) return obj
+  const own = typeof obj.createdBy === 'string' ? obj.createdBy.trim() : ''
+  const stored = typeof existing?.createdBy === 'string' ? existing.createdBy.trim() : ''
+  const fallback = String(creator || '').trim()
+  const createdBy = stored || own || fallback
+  return createdBy && obj.createdBy !== createdBy ? {...obj, createdBy} : obj
+}
+
+function plan(input, files, hash, creator = '') {
   const {auto, snippets, prior, request:r} = input
   const next = {...prior}, desired = {}, changes = []
   const selected = new Set(r.selection || [])
@@ -50,6 +60,9 @@ function plan(input, files, hash) {
   }
   // Absent local data-management files no longer imply deletion. Deletion is
   // driven only by an explicit remove list from the dedicated removal action.
+  for (const path of Object.keys(desired)) {
+    if (desired[path] && typeof desired[path] === 'object') desired[path] = stampCreator(path, desired[path], files[path], creator)
+  }
   for (const path of Object.keys(desired).sort()) {
     const local = desired[path], team = files[path] || null
     const automatic = !!auto[path] || !snippets[path]
@@ -174,6 +187,8 @@ function* run(input, hash) {
     const branch = yield* git('branch','--show-current')
     if (!branch) throw Error('请先切换到团队分支。')
     let head = yield* git('rev-parse','HEAD')
+    let creator = ''
+    try { creator = yield* git('config','--local','user.name') } catch {}
     const before = head
     if (editing && (!r.remote || !r.head || !head.startsWith(r.head) || r.repo!==input.repo)) throw Error('团队库已变化，请重新读取并核对后再编辑。')
     if (r.mode==='rollback' && r.head && !head.startsWith(r.head)) throw Error('团队库已变化，请重新读取后再回滚。')
@@ -276,12 +291,13 @@ function* run(input, hash) {
     const files = parseFiles(raw)
     const downloaded = before===head ? 0 : (yield* git('diff','--name-only',before,head)).split('\n').filter(Boolean).length
     if (r.mode==='pull') return {ok:true, downloaded, message:'仅拉取完成，更新 '+downloaded+' 个文件，未上传任何资料。'}
-    const {changes,next} = editing ? {changes:[],next:null} : plan(input,files,hash)
+    const {changes,next} = editing ? {changes:[],next:null} : plan(input,files,hash,creator)
     if (editing) {
       for (const [path,local] of Object.entries(r.files||{})) {
         if (!resource.test(path) || (local!==null && (!local || Array.isArray(local) || typeof local!=='object'))) throw Error('团队文件格式无效。')
-        if (local===null ? !files[path] : files[path] && hash(local)===hash(files[path])) continue
-        changes.push({path,local})
+        const stamped = local===null ? null : stampCreator(path,local,files[path],creator)
+        if (stamped===null ? !files[path] : files[path] && hash(stamped)===hash(files[path])) continue
+        changes.push({path,local:stamped})
       }
       if (!changes.length) return {ok:true,message:'团队文件没有变化',changed:0,pushed:false}
     }
@@ -343,4 +359,4 @@ function* run(input, hash) {
     return {ok:true,changed:done.length,downloaded,message:'同步完成，拉取 '+downloaded+' 个文件，本次发布 '+done.length+' 个文件。'}
   } catch (e) { return {ok:false,committed,pushed:false,message:(committed?'本地提交已保留。':'')+(e.message||String(e))} }
 }
-module.exports = {run,plan,resource,githubName,validate}
+module.exports = {run,plan,resource,githubName,validate,stampCreator}

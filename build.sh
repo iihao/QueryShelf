@@ -29,7 +29,7 @@ app="$staging/QueryShelf.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 node_modules/.bin/esbuild src/app.js --bundle --minify --outfile="$contents/Resources/app.js"
-cp src/{index.html,style.css,chat.css,library.css,tableIndex.css,explorer.css,lineage.css,tagEditor.css,team.css,Brand.png,Notices.txt} "$contents/Resources/"
+cp src/{index.html,tokens.css,style.css,chat.css,library.css,tableIndex.css,explorer.css,lineage.css,tagEditor.css,team.css,Brand.png,Notices.txt} "$contents/Resources/"
 cp desktop/team-engine.cjs desktop/github-cloud.cjs "$contents/Resources/"
 swiftc src/main.swift src/Services.swift src/Team.swift src/GitHub.swift -o "$contents/MacOS/QueryShelf"
 cat > "$contents/Info.plist" <<'PLIST'

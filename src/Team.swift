@@ -77,12 +77,14 @@ extension App {
  }
 
  func teamStatus(_ repo:URL)->Row{
-  var state:Row=["git":false,"dirty":0,"branch":"","upstream":"","ahead":0,"behind":0,"lastCommit":"","lastCommitAt":0.0,"lastSync":UserDefaults.standard.double(forKey:"teamSync."+digest(Data(repo.path.utf8))),"remote":""]
+  var state:Row=["git":false,"dirty":0,"branch":"","upstream":"","ahead":0,"behind":0,"lastCommit":"","lastCommitAt":0.0,"lastSync":UserDefaults.standard.double(forKey:"teamSync."+digest(Data(repo.path.utf8))),"remote":"","author":""]
   let inside=runTeamCommand(["rev-parse","--is-inside-work-tree"],cwd:repo,timeout:8)
   guard inside.status==0,teamTrim(inside.stdout)=="true" else{return state}
   state["git"]=true
   let branch=runTeamCommand(["branch","--show-current"],cwd:repo,timeout:8)
   let branchName=teamTrim(branch.stdout);state["branch"]=branchName
+  let author=runTeamCommand(["config","--local","user.name"],cwd:repo,timeout:8)
+  if author.status==0{state["author"]=teamTrim(author.stdout)}
   let remote=runTeamCommand(["remote","get-url","origin"],cwd:repo,timeout:8)
   if remote.status==0{state["remote"]=teamSanitizedRemote(teamTrim(remote.stdout))}
   let upstream=runTeamCommand(["rev-parse","--abbrev-ref","--symbolic-full-name","@{u}"],cwd:repo,timeout:8)
@@ -205,6 +207,7 @@ extension App {
  func teamCanonicalRow(_ old:Row,id:String)->Row{
   var row:Row=["schemaVersion":1,"id":id,"kind":old["kind"] as? String ?? "SQL","name":old["name"] as? String ?? "","body":old["body"] as? String ?? "","raw":old["raw"] as? String ?? (old["body"] as? String ?? ""),"ddl":old["ddl"] as? Bool ?? false,"time":old["time"] ?? 0]
   if let modified=old["modified"] as? NSNumber{row["modified"]=modified}
+  if let creator=old["createdBy"] as? String,!teamTrim(creator).isEmpty{row["createdBy"]=teamTrim(creator)}
   return row
  }
  func teamCanonicalAutoFiles()throws->[String:Any]{

@@ -1,4 +1,6 @@
 import {tagsFor} from './tags.js'
+import {isDataset} from './retrieve.js'
+import {creatorLabel} from './teamCore.js'
 import {catalogIndex,criteria,findDocuments,groupDocuments,groupLabels,sortLabels,viewKey,kinds,modified} from './library.js'
 
 const dates=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit'})
@@ -68,6 +70,16 @@ export function createShelf({$,esc,icon,badge,toast,send}){
  function dropdown(key,title,all,value,symbol){
   return '<label class="orderChoice">'+icon(symbol)+'<select data-order="'+key+'" aria-label="'+title+'" title="'+title+'">'+Object.entries(all).map(([v,label])=>option(v,label,value)).join('')+'</select></label>'
  }
+ function selectedDatasets(){
+  return picked.size?query.filter(r=>picked.has(r.id)&&isDataset(r)):[]
+ }
+ function batchBar(){
+  const count=selectedDatasets().length
+  const tip=count?'将选中的 '+count+' 个 SQL 数据集加入当前 AI 会话，保留草稿':'选择含查询的 SQL 数据集'
+  return '<div class="batchBar"><button data-shelf="all">'+(picked.size&&picked.size===taggable.size?'取消全选':'全选')+'</button><small>已选 '+picked.size+'</small>'+
+   '<button data-shelf="label" title="批量标签"'+(!picked.size?' disabled':'')+'>'+icon('tag')+'标签</button>'+
+   '<button data-shelf="datasets" title="'+tip+'"'+(!count?' disabled':'')+'>'+icon('sparkles')+'加入 AI'+(count&&count!==picked.size?' · '+count:'')+'</button></div>'
+ }
  function toolbar(){
   const filters=chips(),name=pin>=0?pins[pin].name:viewKey(f)
   const types=['',...kinds.filter(k=>index.counts.has(k)||f.kind===k)].map(k=>
@@ -77,7 +89,7 @@ export function createShelf({$,esc,icon,badge,toast,send}){
   const toggle='<button data-shelf="compact" title="'+density+'" aria-label="'+density+'" aria-pressed="'+compact+'">'+icon(compact?'list-collapse':'list')+'</button>'
   const choices={...sortLabels,auto:f.q?'相关度优先':'默认排序'}
   if(!f.q&&sort!=='new')delete choices.new
-  const controls=multi?'<div class="batchBar"><button data-shelf="all">'+(picked.size&&picked.size===taggable.size?'取消全选':'全选')+'</button><small>已选 '+picked.size+'</small><button data-shelf="label"'+(!picked.size?' disabled':'')+'>'+icon('tag')+'批量标签</button></div>':
+  const controls=multi?batchBar():
    '<div class="listOrder">'+dropdown('group','片段分组',groupLabels,showGroup,'layers')+dropdown('sort','默认按最新归档，搜索时优先显示最相关的片段',choices,sort,'arrow-down-wide-narrow')+toggle+'</div>'
   return '<div class="shelfHead"><div class="listTitle"><h2 title="'+esc(name)+'">'+esc(name)+'</h2><small>'+hits.length+'</small><button title="组合筛选并保存到侧栏" data-shelf="filters" class="'+(filters||pin>=0?'activeFilter':'')+'">'+icon('list-filter')+'筛选</button><button data-shelf="multi"'+(!multi&&!taggable.size?' hidden':'')+' aria-pressed="'+multi+'">'+(multi?'完成':'多选')+'</button></div>'+
    '<div class="typeBar">'+types+'</div>'+(filters?'<div class="facets">'+filters+'</div>':'')+controls+'</div>'
@@ -104,12 +116,13 @@ export function createShelf({$,esc,icon,badge,toast,send}){
   const sample=snippet||(context?(context.comment&&context.comment!==context.name?context.comment+' · ':'')+context.name:r.body.slice(0,130).replace(/\s+/g,' ').replace(/^#+\s*/,''))
   const labels=doc.ddl?'':(r.tags||[]).map(t=>'#'+t).join('  ')
   const compactPreview=compact&&words.length&&!words.some(w=>labels.toLowerCase().includes(w))?sample:labels
+  const creator=r.createdBy?creatorLabel(r.createdBy):''
   const groupInfo=r.group&&r.groupTotal>1?'同组 '+r.groupIndex+'/'+r.groupTotal:''
   return '<div class="shelfRow'+(id===r.id?' selected':'')+(selected?' checked':'')+'">'+check+
    '<button class="entry" data-row="'+i+'" title="'+esc(r.name)+'" aria-current="'+(id===r.id)+'">'+
    '<span class="entryTitle">'+badge(kind)+'<span>'+highlight(r.name)+'</span>'+(r.star?icon('star'):'')+'</span>'+
    '<span class="entryPreview"><span>'+highlight(sample)+'</span>'+(!snippet&&refs.length>1?'<small>+'+(refs.length-1)+'</small>':'')+'</span>'+
-   '<span class="entryInfo"><span>'+(compactPreview?highlight(compactPreview):'')+'</span>'+(groupInfo?'<small>'+groupInfo+'</small>':'')+'<time>'+stamp(sort==='modified'?modified(r):r.time)+'</time></span></button></div>'
+   '<span class="entryInfo"><span>'+(compactPreview?highlight(compactPreview):'')+'</span>'+(creator?'<small class="entryCreator" title="创建人">'+esc(creator)+'</small>':'')+(groupInfo?'<small>'+groupInfo+'</small>':'')+'<time>'+stamp(sort==='modified'?modified(r):r.time)+'</time></span></button></div>'
  }
  function hasHiddenDDL(){
   return f.role!=='docs'&&!f.ddl&&!f.tag&&!f.untagged&&(!f.kind||f.kind==='SQL')&&
@@ -286,6 +299,6 @@ export function createShelf({$,esc,icon,badge,toast,send}){
   apply(view.f,pins.findIndex(p=>p.name===view.name))
   amount=view.amount;view.folded.forEach(key=>folded.add(key))
  }
- return {preferences,refresh,apply,select,open,sidebar,hasHiddenDDL,prepare,list,input,click,confirm,stopPicking,order,snapshot,restore,
+ return {preferences,refresh,apply,select,open,sidebar,hasHiddenDDL,prepare,list,input,click,confirm,stopPicking,selectedDatasets,order,snapshot,restore,
   get key(){return pin>=0?'@'+pin:viewKey(f)},get picking(){return multi},get filters(){return f}}
 }

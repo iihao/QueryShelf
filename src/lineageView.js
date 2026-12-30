@@ -12,12 +12,12 @@ const newState=()=>({depth:3,direction:'both',expanded:new Set(),tree:false,wide
 
 export function createLineageView({$,esc,icon,icons,date,render,edit,focusTable}){
  let camera=null,state=newState(),view=null,focus=null
- const btn=(key,symbol,title,text='',attrs='')=>'<button data-graph="'+key+'" title="'+esc(title)+'" aria-label="'+esc(title)+'"'+attrs+'>'+(symbol?icon(symbol):'')+(text?'<span>'+esc(text)+'</span>':'')+'</button>'
+ const btn=(key,symbol,title,text='',attrs='')=>'<button data-graph="'+key+'"'+(text?'':' class="lnIconButton"')+' title="'+esc(title)+'" aria-label="'+esc(title)+'"'+attrs+'>'+(symbol?icon(symbol):'')+(text?'<span>'+esc(text)+'</span>':'')+'</button>'
+ const directoryTitle=()=>state.tree?'收起表目录':'打开表目录'
  const field=(key,title,options,value)=>'<label class="lnField"><span>'+esc(title)+'</span><select data-graph-option="'+key+'" aria-label="'+esc(title)+'">'+
   options.map(([v,name])=>'<option value="'+esc(String(v))+'"'+(String(v)===String(value)?' selected':'')+'>'+esc(name)+'</option>').join('')+'</select></label>'
  const mode=row=>view.ctx.lineage[row.id]?'手动指定':lineageDirective(row.raw)?'注释指令':'自动解析'
- const pageVars=()=>'--ln-node-w:'+NODE.w+'px;--ln-node-h:'+NODE.h+'px;--ln-slim-h:'+NODE.slimH+'px;'+
-  Object.entries(TONES).map(([k,v])=>'--tone-'+k+':'+v).join(';')
+ const pageVars=()=>'--ln-node-w:'+NODE.w+'px;--ln-node-h:'+NODE.h+'px;--ln-slim-h:'+NODE.slimH+'px'
 
  function off(){
   camera?.destroy();camera=null
@@ -119,8 +119,8 @@ export function createLineageView({$,esc,icon,icons,date,render,edit,focusTable}
    field('depth','层级',[[1,'1 层'],[2,'2 层'],[3,'3 层'],[5,'5 层'],[Infinity,'全部层级']],state.depth)+
    btn('simple','list','切换至直接关系列表')
   return '<div class="lnToolbar">'+
-   btn('directory','panel-left',state.tree?'收起表目录':'打开表目录','表目录',' aria-pressed="'+(state.tree?'true':'false')+'"')+
-   '<div class="lnHeading"><h2 title="'+esc(title)+'">'+esc(title)+'</h2><small>'+esc(meta)+'</small></div>'+
+   btn('directory','panel-left',directoryTitle(),'表目录',' aria-pressed="'+state.tree+'"')+
+   '<div class="lnHeading"><h2 title="'+esc(title)+'">'+esc(title)+'</h2><small title="'+esc(meta)+'">'+esc(meta)+'</small></div>'+
    '<div class="lnToolbarActions">'+controls+'<span class="lnDivider"></span>'+
    btn('wide',state.wide?'minimize-2':'maximize-2',state.wide?'退出大图工作区':'放大工作区')+'</div></div>'
  }
@@ -136,7 +136,7 @@ export function createLineageView({$,esc,icon,icons,date,render,edit,focusTable}
    '<div class="lnCanvas"><div class="lnViewport" tabindex="0" aria-label="血缘画布，拖动平移，滚轮或双指捏合缩放">'+empty+
    '<div class="lnWorld">'+edgesSVG(model)+model.nodes.map(nodeHTML).join('')+'</div></div>'+
    '<div class="lnControls">'+controls+'</div></div></div>'+
-   '<div class="lnDetails"></div></div>'
+   '<div class="lnDetails">'+detailsHTML()+'</div></div>'
  }
 
  function activeSelection(){
@@ -156,8 +156,8 @@ export function createLineageView({$,esc,icon,icons,date,render,edit,focusTable}
   const focusIdx=view.indices.get(focus.name.toLowerCase())
   return '<div class="lnRecords"><h4>'+esc(heading)+'<small>'+set.size+'</small></h4>'+
    [...set].reverse().map(r=>'<button class="dataset" data-doc="'+view.recordIds.get(r)+'" data-focus="'+focusIdx+'" title="'+esc(r.name)+'">'+
-    '<b class="SQL">SQL</b><span>'+esc(r.name)+'</span>'+
-    '<small class="lnRecMeta"><em>'+mode(r)+'</em><time>'+date(r.time)+'</time></small>'+icon('chevron-right')+'</button>').join('')+'</div>'
+    '<b class="SQL">SQL</b><span class="lnRecordName">'+esc(r.name)+'</span>'+
+    '<small class="lnRecMeta"><span class="lnMode">'+mode(r)+'</span><time>'+esc(date(r.time))+'</time></small>'+icon('chevron-right')+'</button>').join('')+'</div>'
  }
  function detailsHTML(){
   const sel=activeSelection(),node=view.model.nodes[sel.point],edge=view.model.edges[sel.curve]
@@ -176,14 +176,14 @@ export function createLineageView({$,esc,icon,icons,date,render,edit,focusTable}
    title=node.group+' · '+node.members.length+' 张表'
    sub='选择表名追溯该表'
    tools=btn('expand','layers','在图中展开','在图中展开')
-   body='<div class="lnMembers">'+node.members.map(e=>'<button data-view="数据血缘" data-target="'+view.indices.get(e.name.toLowerCase())+'" title="'+esc(e.name)+'">'+icon('table-2')+esc(short(e.name))+'</button>').join('')+'</div>'
+   body='<div class="lnMembers">'+node.members.map(e=>'<button data-view="数据血缘" data-target="'+view.indices.get(e.name.toLowerCase())+'" title="'+esc(e.name)+'">'+icon('table-2')+'<span>'+esc(short(e.name))+'</span></button>').join('')+'</div>'
   }else if(node?.row){
    title=node.row.name
    sub='SQL · '+mode(node.row)
    tools=state.queryId?'':btn('edit','pencil','设置上下游','设置上下游')
    body=records(new Set([node.row]),'归档 SQL')
   }
-  const toggle=btn('details',state.details?'chevron-down':'chevron-up',state.details?'收起详情':'展开详情')
+  const toggle=btn('details',state.details?'chevron-down':'chevron-up',state.details?'收起详情':'展开详情','',' aria-expanded="'+state.details+'"')
   return '<div class="lnInspector"><div class="lnInspectMain"><h3 title="'+esc(title)+'">'+esc(title)+'</h3><small title="'+esc(sub)+'">'+esc(sub)+'</small></div>'+
    '<div class="lnInspectActions">'+tools+toggle+'</div></div>'+
    (state.details?'<div class="lnInfo">'+(body||'<p class="lnMuted">未归档相关 SQL</p>')+'</div>':'')
@@ -218,7 +218,12 @@ export function createLineageView({$,esc,icon,icons,date,render,edit,focusTable}
   state.tree=!state.tree
   const shelf=$('.lnShelf')
   if(shelf)shelf.hidden=!state.tree
-  $('[data-graph=directory]')?.setAttribute('aria-pressed',String(state.tree))
+  const button=$('[data-graph=directory]')
+  if(button){
+   button.setAttribute('aria-pressed',String(state.tree))
+   button.setAttribute('aria-label',directoryTitle())
+   button.title=directoryTitle()
+  }
   if(state.tree)$('.lnShelf .current')?.scrollIntoView({block:'nearest'})
  }
  function wide(){state.wide=!state.wide;state.position=null;render()}
@@ -228,7 +233,6 @@ export function createLineageView({$,esc,icon,icons,date,render,edit,focusTable}
   if(!page)return
   document.body.classList.toggle('fullLineage',state.wide)
   const viewport=$('.lnViewport'),world=$('.lnWorld')
-  updateDetails()
   camera=createCamera(viewport,world,{bounds:view.area,initial:state.position,onChange(v){
    state.position=v
    $('#lnZoom').textContent=Math.round(v.scale*100)+'%'
@@ -260,7 +264,10 @@ export function createLineageView({$,esc,icon,icons,date,render,edit,focusTable}
     case 'minus':camera?.zoom(1/1.18);break
     case 'center':camera?.center();break
     case 'fit':camera?.fit();break
-    case 'details':state.details=!state.details;updateDetails();break
+    case 'details':
+     state.details=!state.details;updateDetails()
+     if(e.detail===0)$('[data-graph=details]')?.focus({preventScroll:true})
+     break
     case 'focus':if(n?.entry)focusTable(n.entry.name);break
     case 'expand':if(n?.group){state.expanded.add(n.id);refresh()}break
     case 'collapse':state.expanded.clear();refresh();break

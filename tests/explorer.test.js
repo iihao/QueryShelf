@@ -74,3 +74,65 @@ test('目录和字段展示转义用户内容',()=>{
  assert.match(html,/&lt;script&gt;/)
  assert.match(html,/&lt;img/)
 })
+
+test('表名与列名同时匹配时仍展示字段，精确列优先于部分列',()=>{
+ const {show,state}=fixture([
+  "create table dw.status (old_status int, status int, remark int)",
+  "create table dw.logs (old_status int)"
+ ])
+ const options={mode:'数据字典',q:'status'}
+ const html=show(options)
+ assert.equal(state.current,'dw.status')
+ assert.equal(state.field,1)
+ assert.match(html,/data-column="1" class="matchedField" aria-current="true"/)
+ assert.match(html,/<mark>status<\/mark>/)
+ assert.doesNotMatch(html,/data-enum="2"/)
+ state.act('fields')
+ const full=show(options)
+ assert.match(full,/data-column="1" class="matchedField" aria-current="true"/)
+ assert.match(full,/data-enum="2"/)
+})
+
+test('按照原始列索引打开列表指定的命中项，显示全部字段和本表搜索不串表',()=>{
+ const {show,state}=fixture(['create table dw.person (org_name text,id int, org_id int, org_code text)'])
+ const options={mode:'数据字典',q:'org'}
+ state.restore={field:3}
+ const html=show(options)
+ assert.match(html,/data-column="3" class="matchedField" aria-current="true"/)
+ assert.doesNotMatch(html,/data-enum="1"/)
+ state.act('fields')
+ assert.match(show(options),/data-column="3" class="matchedField" aria-current="true"/)
+ state.fieldQuery='person'
+ assert.match(show(options),/本表没有匹配字段/)
+ state.fieldQuery='org_name'
+ assert.match(show(options),/data-column="0" class="matchedField" aria-current="true"/)
+ assert.match(show({...options,q:'org_code'}),/data-column="3" class="matchedField" aria-current="true"/)
+ assert.equal(state.fieldQuery,'')
+})
+
+test('SQL 引用字段只在搜索时补充，来源保留数据集原索引，不提供码表编辑',()=>{
+ const {show,map}=fixture([
+  'CREATE TABLE dict.user_info (id int)',
+  'SELECT a.external_code AS "客户编号" FROM ext.people a'
+ ])
+ const mode='数据字典'
+ assert.doesNotMatch(show({mode}),/ext\.people/)
+ for(const q of ['客户编号','EXTERNAL_CODE','"ext"."people"."external_code"']){
+  const html=show({mode,q})
+  assert.match(html,/SQL 引用字段/)
+  assert.match(html,/class="fieldSource" data-doc="1"/)
+  assert.doesNotMatch(html,/data-enum=|data-importbook=/)
+ }
+ assert.deepEqual(map.get('ext.people').fields,[])
+})
+
+test('码表末尾命中值移到可见区，保留字段原索引，转义枚举文本',()=>{
+ const {show,map}=fixture(['CREATE TABLE dw.t (id int, state text)'])
+ const f=map.get('dw.t').fields[1]
+ f.bookName='学籍码表'
+ f.enums=[...Array.from({length:60},(_,i)=>({value:String(i),label:'历史类别'+i})),{value:'0001',label:'<img>在读'}]
+ const result=show({mode:'数据字典',q:'在读'})
+ assert.match(result,/data-enum="1"/)
+ assert.match(result,/<small>0001 · &lt;img&gt;<mark>在读<\/mark>/)
+ assert.doesNotMatch(result,/<img>/)
+})

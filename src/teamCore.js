@@ -80,3 +80,10 @@ export function combineBooks(personalDb,teamBooks,teamBindings){
  return {version:2,books,bindings}
 }
 export function bindingId(bookId){return String(bookId)}
+
+// Display GitHub logins with @; local/shared-drive signatures are shown as-is.
+export function creatorLabel(name){
+ const value=String(name||'').trim()
+ if(!value)return ''
+ return /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(value)?'@'+value:value
+}

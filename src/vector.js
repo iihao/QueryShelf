@@ -56,12 +56,14 @@ export function vectorScores(index,query){
   const h=fnv(f),sign=(fnv(f,0x9e3779b9)&1)?1:-1
   v[h%index.dim]+=sign*(1+Math.log(tf))*index.idf(f)
  }
- for(let i=0;i<index.dim;i++)norm+=v[i]*v[i]
+ // Visit non-zero coordinates in the original order to preserve scores.
+ const nonzero=[]
+ for(let i=0;i<index.dim;i++)if(v[i]){norm+=v[i]*v[i];nonzero.push(i)}
  if(norm<=0)return index.docs.map(()=>0)
  const scale=1/Math.sqrt(norm)
  return index.docs.map(doc=>{
   let dot=0
-  for(let i=0;i<index.dim;i++)dot+=v[i]*doc[i]
+  for(let j=0;j<nonzero.length;j++){const i=nonzero[j];dot+=v[i]*doc[i]}
   const sim=dot*scale
   return sim>0?Math.min(1,sim):0
  })

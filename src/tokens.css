@@ -1,0 +1,85 @@
+/* Shared values for the desktop shells. Components consume semantic colours. */
+:root {
+  color-scheme: light;
+  --surface: #fff;
+  --sidebar: #f7f9f8;
+  --soft: #f2f5f4;
+  --selected: #e9eeec;
+  --line: #e1e8e5;
+  --divider: #ccd9d3;
+  --ink: #192c27;
+  --secondary: #394e47;
+  --muted: #62746d;
+  --green: #146b5b;
+  --green-hover: #0d594a;
+  --mint: #e5f3ee;
+  --ring: #479580;
+  --selection: #66bda34a;
+  --warning: #8c571a;
+  --warning-soft: #fff6e5;
+  --danger: #ac3e32;
+  --danger-soft: #fff0ed;
+  --danger-hover: #f9dfda;
+  --danger-line: #efc6c1;
+  --warning-line: #e8c898;
+  --info: #316095;
+  --info-soft: #e6effb;
+  --html: #99532a;
+  --html-soft: #fceadf;
+  --star: #b77b17;
+  --star-fill: #efba4c;
+  --mark: #fbe7af;
+  --scroll-thumb: #c8d6d0;
+  --scroll-hover: #a9bdb5;
+  --syntax-keyword: #80479e;
+  --syntax-name: #294570;
+  --syntax-string: #236653;
+  --syntax-number: #3159a3;
+  --shadow: #172d2414;
+  --shadow-sm: 0 1px 3px var(--shadow);
+  --shadow-dialog: 0 16px 56px #172d2426;
+  --overlay: #152d2540;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-dialog: 16px;
+  --radius-pill: 999px;
+  --control-sm: 28px;
+  --control-md: 34px;
+  --control-lg: 38px;
+  --toolbar-height: 62px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "SFMono-Regular", Menlo, Consolas, monospace;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 14px;
+  --text-title: 17px;
+  --duration: 140ms;
+  --focus-shadow: 0 0 0 3px #47958020;
+
+  /* Graph strokes are shared by CSS nodes and SVG arrowheads. */
+  --tone-up: #4f7fc0;
+  --tone-down: #8a68bd;
+  --tone-sql: #b06a1f;
+  --tone-mid: var(--green);
+  --tone-use: #8b98a3;
+  --tone-hot: var(--green);
+  --up-line: #c6d6eb;
+  --down-ink: #6f50a3;
+  --down-soft: #f3eefb;
+  --down-line: #d4c6ea;
+  --on-color-soft: #ffffff2e;
+  --shadow-node: 0 1px 2px var(--shadow), 0 5px 16px var(--shadow);
+  --shadow-node-active: var(--focus-shadow), 0 6px 18px var(--shadow);
+  --shadow-node-center: 0 2px 4px #10493d26, 0 8px 20px #10493d2e;
+
+  /* Shared roles used by the catalog, code editor and previews. */
+  --preview: var(--surface);
+}

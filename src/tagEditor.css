@@ -1,50 +1,55 @@
-#tagEditor {
-  --tag-green: #146b5b;
-  --tag-tint: #e7f4ef;
-  --tag-red: #a43b32;
-  width: min(480px, 88vw);
-  max-height: 91vh;
+#tagEditor{
+ width:min(480px,88vw);max-height:91vh;overflow:auto;
+ padding:var(--space-6)
 }
-#tagEditor h3 { margin-bottom: 6px }
-#tagEditor #tagTitle, #tagEditor #tagGroupLabel { max-height: 8vh; overflow: auto; overflow-wrap: anywhere }
-#tagEditor #tagMessage { min-height: 20px; overflow-wrap: anywhere }
-#tagEditor .tagError { color: var(--tag-red) }
-#tagEditor #tagPicked { max-height: 12vh; gap: 6px; padding-block: 2px }
-#tagEditor #tagPicked button, #tagEditor #tagOptions button:hover {
-  color: var(--tag-green);
-  background: var(--tag-tint);
+#tagEditor h3{margin-bottom:var(--space-2)}
+#tagEditor :is(#tagTitle,#tagGroupLabel){max-height:8vh;overflow:auto;overflow-wrap:anywhere}
+#tagEditor #tagMessage{min-height:20px;font-size:var(--text-sm);overflow-wrap:anywhere}
+#tagEditor .tagError{color:var(--danger)}
+#tagEditor .tagEntry{gap:var(--space-2)}
+#tagEditor :is(#tagInput,#tagSearch){
+ border:1px solid var(--line);border-radius:var(--radius-md);background:var(--sidebar);
+ height:var(--control-md);padding:0 var(--space-3);font-size:var(--text-md)
 }
-#tagEditor #tagInput, #tagEditor #tagSearch { border: 1px solid var(--line); border-radius: 9px }
-#tagEditor #tagSearch { padding: 5px 8px; max-width: 152px; font-size: 12px; font-weight: 400 }
-#tagEditor input:focus-visible, #tagEditor button:focus-visible { outline: 1px solid var(--tag-green) }
-#tagEditor #tagGroup { accent-color: var(--tag-green) }
-#tagEditor #tagAdd { color: var(--tag-green) }
-#tagEditor #tagSave { background: var(--tag-green) }
-#tagEditor #tagSave:hover { background: #105647 }
-#tagEditor button:disabled { opacity: 0.4; cursor: default }
-#tagEditor #tagOptionsTitle { justify-content: space-between; margin: 12px 0 6px }
-#tagEditor #tagOptions { margin-block: 0 }
-#tagEditor #tagOptionsTitle[hidden], #tagEditor #tagOptions:empty { display: none }
-#tagEditor.batchTags #tagOptions { display: block; max-height: min(220px, 26vh) }
-#tagEditor .tagChoice {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  align-items: center;
-  gap: 5px;
-  padding-block: 5px;
-  font-size: 13px;
-  border-top: 1px solid var(--line);
+#tagEditor #tagSearch{
+ height:var(--control-sm);padding-inline:var(--space-2);max-width:152px;
+ font-size:var(--text-sm);font-weight:400
 }
-#tagEditor .tagChoice span { overflow-wrap: anywhere }
-#tagEditor .tagChoice small { margin-inline-end: 8px; font-variant-numeric: tabular-nums }
-#tagEditor #tagOptions .tagChoice button { background: transparent; color: var(--muted) }
-#tagEditor #tagOptions .tagChoice [data-add-tag]:is(:hover:enabled, [aria-pressed=true]) {
-  background: var(--tag-tint);
-  color: var(--tag-green);
+#tagEditor :is(#tagInput,#tagSearch):focus{
+ background:var(--surface);border-color:var(--ring);outline:none;box-shadow:var(--focus-shadow)
 }
-#tagEditor #tagPicked .tagNegative,
-#tagEditor #tagOptions .tagChoice [data-remove-tag]:is(:hover:enabled, [aria-pressed=true]) {
-  color: var(--tag-red);
-  background: #fff0ed;
+#tagEditor #tagGroup{accent-color:var(--green)}
+#tagEditor #tagAdd{color:var(--green);height:var(--control-md);padding:0 var(--space-3);font-size:var(--text-md)}
+#tagEditor #tagAdd:enabled:hover{background:var(--mint)}
+#tagEditor #tagOptionsTitle{justify-content:space-between;margin:var(--space-3) 0 var(--space-2);overflow:visible}
+#tagEditor :is(#tagPicked,#tagOptions){
+ margin:0;gap:var(--space-2);padding-block:2px;overflow:auto;scroll-padding:var(--space-1)
 }
-#tagEditor footer { margin-top: 16px }
+#tagEditor #tagPicked{max-height:12vh;margin-block:var(--space-3)}
+#tagEditor #tagOptionsTitle[hidden],#tagEditor #tagOptions:empty{display:none}
+#tagEditor :is(#tagPicked,#tagOptions) button{
+ min-height:var(--control-sm);padding:var(--space-1) var(--space-2);border-radius:var(--radius-sm);
+ font-size:var(--text-sm);background:var(--soft);color:var(--secondary)
+}
+#tagEditor #tagPicked button,#tagEditor #tagOptions>button:enabled:hover{color:var(--green);background:var(--mint)}
+#tagEditor #tagPicked .tagNegative{color:var(--danger);background:var(--danger-soft)}
+#tagEditor #tagPicked button:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}
+
+/* Batch actions stay separate from the single-tag suggestion buttons. */
+#tagEditor.batchTags #tagOptions:not(:empty){display:block;max-height:min(220px,26vh)}
+#tagEditor .tagChoice{
+ display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;
+ gap:var(--space-1);padding-block:var(--space-1);font-size:var(--text-md);border-top:1px solid var(--line)
+}
+#tagEditor .tagChoice span{overflow-wrap:anywhere}
+#tagEditor .tagChoice small{margin-inline-end:var(--space-2);font-variant-numeric:tabular-nums}
+#tagEditor #tagOptions .tagChoice button{background:transparent;color:var(--secondary);white-space:nowrap}
+#tagEditor #tagOptions .tagChoice [data-add-tag]:is(:enabled:hover,[aria-pressed=true]){
+ background:var(--mint);color:var(--green)
+}
+#tagEditor #tagOptions .tagChoice [data-remove-tag]:is(:enabled:hover,[aria-pressed=true]){
+ color:var(--danger);background:var(--danger-soft)
+}
+#tagEditor #tagOptions .tagChoice [aria-pressed=true]{font-weight:600;box-shadow:inset 0 0 0 1px currentColor}
+#tagEditor footer{margin-top:var(--space-4)}
+#tagEditor footer button{height:var(--control-md);font-size:var(--text-md)}

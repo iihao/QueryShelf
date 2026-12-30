@@ -1,48 +1,140 @@
-<!doctype html><html lang="zh"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src 'self';script-src 'self';style-src 'self' 'unsafe-inline'"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="chat.css">
-<link rel="stylesheet" href="library.css"><link rel="stylesheet" href="tableIndex.css"><link rel="stylesheet" href="explorer.css"><link rel="stylesheet" href="lineage.css"><link rel="stylesheet" href="tagEditor.css"><link rel="stylesheet" href="team.css">
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src 'self';script-src 'self';style-src 'self' 'unsafe-inline'"><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="library.css"><link rel="stylesheet" href="tableIndex.css"><link rel="stylesheet" href="explorer.css"><link rel="stylesheet" href="lineage.css"><link rel="stylesheet" href="tagEditor.css"><link rel="stylesheet" href="team.css"><link rel="stylesheet" href="chat.css">
 <body><aside></aside><main><header><button id="back" hidden title="返回" aria-label="返回"><i data-lucide="arrow-left"></i></button><label><i data-lucide="search"></i><input id="search" placeholder="搜索标题、标签、表名或正文" aria-label="搜索" type="search" autocomplete="off"><kbd>⌘ F</kbd></label><select title="粘贴时使用的格式"><option value="">自动识别</option><option>SQL</option><option>MD</option><option>HTML</option><option>JSON</option></select><button id="upload" title="从磁盘选择 MD、SQL、HTML、JSON 文本文件归档"><i data-lucide="upload"></i>导入文件</button><button class="primary" id="paste"><i data-lucide="clipboard-plus"></i>粘贴归档 <small>⌘ V</small></button></header><section></section><div id="studio" class="studioPage" data-view="write" hidden>
-<div class="heading"><em><i data-lucide="sparkles"></i></em><h2>AI 写 SQL</h2><div class="studioTabs"><button id="writeTab" class="studioTab">写 SQL</button><button id="chatHistory" class="studioTab">历史会话</button></div><button id="newChat">＋ 新会话</button><button id="setup"><i data-lucide="settings"></i><span id="modelTag">配置模型</span></button></div>
+<div class="studioBar">
+  <button id="studioBack" aria-label="返回上一页" title="返回上一页"><i data-lucide="arrow-left"></i></button>
+  <h2><i data-lucide="sparkles"></i>AI 写 SQL</h2>
+  <div class="studioTabs" role="group" aria-label="工作区">
+    <button id="writeTab">写 SQL</button><button id="chatHistory">历史会话</button>
+  </div>
+  <button id="newChat"><i data-lucide="plus"></i>新会话</button>
+  <button id="setup" title="模型设置"><i data-lucide="settings"></i><span id="modelTag">配置模型</span></button>
+</div>
 <div class="workspace">
-<div class="context">
-<h4><span id="requestLabel">查询需求</span> <select id="dialect"><option>Vertica</option><option>通用 SQL</option><option>MySQL</option><option>PostgreSQL</option><option>Hive</option><option>Spark SQL</option><option>ClickHouse</option><option>BigQuery</option><option>SQL Server</option><option>Oracle</option><option>Trino</option><option>Snowflake</option></select></h4>
-<button id="roundInfo" hidden title="查看本次会话的历史版本"></button><textarea id="request" placeholder="例如，统计近 30 天各地区的订单金额和付费用户数，按金额倒序排列。" spellcheck="false"></textarea>
-<h4>本地参考 <small id="match"></small><button id="addRef" title="搜索表名或字段，手动添加重点关注表（始终优先发送）">＋ 添加重点表</button></h4>
-<small id="cacheStatus"></small><div id="references"></div>
-<div id="notice"></div>
-<div class="streamSetting"><input type="checkbox" id="stream" checked><span>流式输出</span><small>不兼容时可关闭</small></div><button id="generate" class="primary"><i data-lucide="sparkles"></i><span>生成 SQL</span></button>
+  <div class="context">
+    <div class="studioTools">
+      <label class="toolTitle" id="requestLabel" for="request">查询需求</label>
+      <select id="dialect" aria-label="SQL 方言"><option>Vertica</option><option>通用 SQL</option><option>MySQL</option><option>PostgreSQL</option><option>Hive</option><option>Spark SQL</option><option>ClickHouse</option><option>BigQuery</option><option>SQL Server</option><option>Oracle</option><option>Trino</option><option>Snowflake</option></select>
+      <button id="expandRequest" title="展开需求输入框" aria-label="展开需求输入框" aria-controls="request" aria-pressed="false"><i data-lucide="maximize-2"></i><i data-lucide="minimize-2"></i><span>展开</span></button>
+    </div>
+    <button id="roundInfo" hidden title="查看本次会话的历史版本"></button>
+    <textarea id="request" placeholder="输入需求或粘贴多段 SQL。&#10;例如，按学院统计本学期在读学生人数，按学号去重。" spellcheck="false" autocorrect="off" autocapitalize="off"></textarea>
+    <div class="studioTools contextHead">
+      <h3 class="toolTitle">本地参考</h3>
+      <label class="toggle" title="保留同类数据集、口径、相关字段、实际编码和历史关联条件。关闭可使用原始检索片段。"><input type="checkbox" id="compactContext" checked>精简</label>
+      <button id="addRef" title="选择要优先参考的数据集或表结构"><i data-lucide="plus"></i>重点参考</button>
+    </div>
+    <div class="contextStats"><small id="cacheStatus"></small><small id="match"></small></div>
+    <div id="references"></div>
+    <div id="notice"></div>
+    <div class="studioActions">
+      <label class="toggle" title="边生成边显示 SQL，服务不兼容时可关闭"><input type="checkbox" id="stream" checked>流式输出</label>
+      <button id="generate" class="primary"><i data-lucide="sparkles"></i><span>生成 SQL</span><kbd id="generateKey">⌘ ↵</kbd></button>
+    </div>
+  </div>
+  <div class="writing" id="sqlPane" data-pane="plan">
+    <div class="studioTools">
+      <div class="planSwitch">
+        <button id="showPlan" aria-pressed="true">取数方案</button>
+        <button id="showDraft" aria-pressed="false">SQL 草稿</button>
+      </div>
+      <small id="state" role="status"></small>
+      <button id="drafts" title="打开本地草稿目录" aria-label="打开本地草稿目录"><i data-lucide="folder-open"></i></button>
+      <button id="expandSQL" title="展开草稿编辑器" aria-label="展开草稿编辑器" aria-controls="sql" aria-pressed="false"><i data-lucide="maximize-2"></i><i data-lucide="minimize-2"></i></button>
+    </div>
+    <div id="taskBoard">
+      <div class="planTitle"><h3>结果要求</h3><small id="intentNote"></small><button id="resetIntent">重置</button></div>
+      <div class="criteria">
+        <label>一行代表<input id="grain" placeholder="按需求识别" autocomplete="off"></label>
+        <label>关联范围<select id="coverage"><option value="">按需求识别</option><option value="both">两侧都保留</option><option value="left">保留左侧</option><option value="matched">仅保留匹配项</option></select></label>
+        <label>缺失指标<select id="nulls"><option value="">按需求识别</option><option value="null">保留 NULL</option><option value="zero">指标补 0</option></select></label>
+      </div>
+      <div class="planTitle"><h3>来源与字段</h3><small id="sourceCount"></small>
+        <label class="toggle" id="focusOnlyWrap" hidden title="仅引用手选来源、指定表及所选数据集的字典，保留手选口径和原始输入"><input type="checkbox" id="focusOnly">仅用所选</label>
+        <button id="addSource">＋ 选择来源</button></div>
+      <div id="taskSources"></div>
+      <div id="relations">
+        <div class="planTitle"><h3>关联条件</h3><button id="addRelation">＋ 指定关联</button></div>
+        <div id="taskJoins"></div>
+      </div>
+      <div id="taskWarnings"></div>
+    </div>
+    <div id="planFooter"><button id="previewInput"><i data-lucide="file-text"></i>预览发送内容</button><button id="copyInput" title="复制需求、当前 SQL 和本次参考资料，不包含 API 密钥"><i data-lucide="copy"></i>复制给网页 AI</button></div>
+    <div id="progress" hidden>
+      <div class="progressHead"><span class="activityDot"></span><strong id="phase" role="status"></strong><small id="elapsed"></small></div>
+      <div id="stages"><span>本地匹配</span><span>模型响应</span><span>生成 SQL</span><span>解析结果</span></div>
+      <div id="phaseInfo"></div><div id="latency"></div>
+      <details id="processLog"><summary>查看参考与进度</summary><dl id="activity"></dl></details>
+    </div>
+    <div class="sqlEditor">
+      <div class="sqlCanvas">
+        <div id="sqlLines" aria-hidden="true">1</div>
+        <pre id="sqlPaint" aria-hidden="true"></pre>
+        <textarea id="sql" aria-label="SQL 草稿" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" placeholder="在这里粘贴已有 SQL，进入修改模式"></textarea>
+        <pre id="liveSQL" hidden></pre>
+      </div>
+      <div class="editorStatus"><span id="editorDialect">Vertica</span><span id="editorSize">0 行 · 0 字符</span></div>
+    </div>
+    <div id="sqlReview" hidden>
+      <div class="reviewHead"><i data-lucide="info"></i><strong id="issueCount"></strong><button id="fixIssues" title="将前 8 条问题放入修改要求，确认后再生成">填入修改要求<i data-lucide="arrow-left"></i></button></div>
+      <div id="sqlIssues"></div>
+    </div>
+    <p id="answer" role="status"></p>
+    <div id="saveRecovery" hidden><button id="retryDraft">重试保存</button><button id="ignoreDraft">放弃未保存草稿</button></div>
+    <div class="studioActions">
+      <button id="formatAI"><i data-lucide="list-collapse"></i>格式化</button>
+      <button id="copyAI"><i data-lucide="copy"></i>复制</button>
+      <button id="archiveAI" class="primary"><i data-lucide="inbox"></i>归档 SQL</button>
+    </div>
+  </div>
 </div>
-<div class="writing">
-<h4>SQL 草稿 <small id="state"></small><button id="drafts" title="打开本地草稿目录"><i data-lucide="folder-open"></i></button></h4>
-<div id="progress" hidden>
-<div class="progressHead"><span class="activityDot"></span><strong id="phase" role="status"></strong><small id="elapsed"></small></div>
-<div id="stages"><span>本地匹配</span><span>模型响应</span><span>生成 SQL</span><span>解析结果</span></div>
-<div id="phaseInfo"></div><div id="latency"></div>
-<details id="processLog"><summary>查看参考与进度</summary><dl id="activity"></dl></details>
-</div>
-<pre id="liveSQL" hidden></pre>
-<textarea id="sql" spellcheck="false" autocorrect="off" autocapitalize="off" placeholder="生成结果会出现在这里。可直接修改，不会执行 SQL。"></textarea>
-<p id="answer"></p>
-<footer><button id="retryDraft" hidden>重试保存</button><button id="ignoreDraft" hidden>放弃未保存草稿</button><button id="formatAI">格式化</button><button id="copyAI">复制</button><button id="archiveAI" class="primary">归档 SQL</button></footer>
-</div></div>
-<div class="chatLayout" id="chatView"><div class="chatSide"><div class="chatCountRow"><span>会话列表</span><small id="chatCount"></small></div><input id="chatQuery" type="search" placeholder="搜索需求或 SQL" autocomplete="off"><div id="chatRows"></div></div><div id="chatDetail"></div></div></div></main>
+<div class="chatLayout" id="chatView"><div class="chatSide"><div class="chatCountRow"><span>会话列表</span><small id="chatCount"></small></div><input aria-label="搜索历史会话" id="chatQuery" type="search" placeholder="搜索提示词或 SQL" autocomplete="off"><div id="chatRows"></div></div><div id="chatDetail"></div></div></div></main>
 <dialog id="removeDialog"><h3 id="deleteTitle">移入回收站？</h3><p>移除后进入回收站，不会立即删除文件，可在回收站恢复或彻底删除。</p><footer><button id="cancel">取消</button><button id="confirm">移除</button></footer></dialog><dialog id="trashDialog"><h3 id="trashDialogTitle">彻底删除？</h3><p id="trashDialogText"></p><footer><button id="trashCancel">取消</button><button id="trashConfirm" class="danger">彻底删除</button></footer></dialog>
-<dialog id="config"><h3>模型设置</h3><p>兼容 OpenAI Chat Completions 的服务</p>
-<h4>API 地址</h4><input id="url" placeholder="https://api.example.com/v1" spellcheck="false"><p>可填写基础地址或以 /chat/completions 结尾的完整地址。</p>
-<h4>API Key</h4><input id="secret" type="password" autocomplete="off" placeholder="可选，留空沿用当前地址的会话密钥">
+<dialog id="columnPicker" class="taskDialog" aria-labelledby="columnTitle">
+ <h3 id="columnTitle"></h3>
+ <input type="search" id="columnQuery" aria-label="搜索字段" placeholder="搜索字段名、含义或类型" autocomplete="off">
+ <div id="columnList"></div>
+ <footer><small id="columnStatus"></small><button id="cancelColumns">取消</button><button id="saveColumns" class="primary">使用所选字段</button></footer>
+</dialog>
+<dialog id="relationPicker" class="taskDialog" aria-labelledby="relationTitle">
+ <h3 id="relationTitle">指定等值关联</h3>
+ <p>选择两侧业务含义相同的列。复合键可继续添加其他列。</p>
+ <div class="relationSide"><label>左侧来源<select id="leftSource"></select></label><label>关联字段<select id="leftField"></select></label></div>
+ <div class="relationSide"><label>右侧来源<select id="rightSource"></select></label><label>关联字段<select id="rightField"></select></label></div>
+ <footer><small id="relationStatus"></small><button id="cancelRelation">取消</button><button id="saveRelation" class="primary">确认关联</button></footer>
+</dialog>
+<dialog id="requestPreview" class="taskDialog" aria-labelledby="previewTitle">
+ <h3 id="previewTitle">本轮发送内容</h3>
+ <p id="previewHint"></p><pre id="inputText" tabindex="0"></pre>
+ <footer><button id="closeInput">关闭</button><button class="primary" id="copyPreview">复制给网页 AI</button></footer>
+</dialog>
+<dialog id="config" aria-labelledby="configTitle"><h3 id="configTitle">模型设置</h3>
+<div class="configFields"><p>兼容 OpenAI Chat Completions 的服务</p>
+<h4><label for="url">API 地址</label></h4><input id="url" placeholder="https://api.example.com/v1" spellcheck="false"><p>可填写基础地址或以 /chat/completions 结尾的完整地址。</p>
+<h4><label for="secret">API Key</label></h4><input id="secret" type="password" autocomplete="off" placeholder="可选，留空沿用当前地址的会话密钥">
 <div class="remember"><input type="checkbox" id="remember"><label for="remember">使用 macOS 钥匙串</label><button id="forget">清除密钥</button></div>
-<h4>模型名称<button id="getModels">获取模型列表</button></h4>
+<h4><label for="model">模型名称</label><button id="getModels">获取模型列表</button></h4>
 <select id="models" hidden aria-label="可用模型"></select>
 <input id="model" placeholder="选择模型或直接输入模型 ID" spellcheck="false">
-<h4>参考上限</h4><select id="refBudget" aria-label="参考资料 token 上限">
-<option value="0">不限制（默认，携带全部自动检索与重点关注参考）</option>
+<h4><label for="refBudget">参考上限</label></h4><select id="refBudget" aria-label="参考资料 token 上限">
+<option value="0">不限制总量（默认）</option>
+<option value="600">约 600 token</option>
+<option value="1200">约 1,200 token</option>
+<option value="2400">约 2,400 token</option>
+<option value="4000">约 4,000 token</option>
+<option value="8000">约 8,000 token</option>
 <option value="20000">约 2 万 token</option>
 <option value="40000">约 4 万 token</option>
 <option value="64000">约 6.4 万 token</option>
 <option value="128000">约 12.8 万 token</option>
-</select><p>默认不设总量上限；如需控制上下文或费用可在此限制，超限时优先保留重点关注，再保留自动检索参考。</p>
-<div class="testLine"><button id="testAPI">测试连接</button><small>有模型时会发送一条简短测试消息，可能计费。<br>未填模型时仅检查列表接口。</small></div>
-<p id="configMsg">默认仅本次会话使用。切换服务地址需要重新填写。</p>
-<footer><button id="cancelConfig">取消</button><button id="saveConfig" class="primary">保存设置</button></footer></dialog>
+</select><p>仅限制参考正文估算量，不含系统提示、需求和当前 SQL。精简模式优先保留重点、口径与关键字段。</p>
+<p>测试连接时，已填模型会收到简短测试消息，可能计费。未填模型时仅检查模型列表。</p>
+</div>
+<div class="configActions">
+  <p id="configMsg" role="status"></p>
+  <footer><button id="testAPI">测试连接</button><button id="cancelConfig">取消</button><button id="saveConfig" class="primary">保存设置</button></footer>
+</div>
+</dialog>
 <dialog id="versions"><div class="heading"><h2>版本与恢复</h2><button id="export" class="primary">导出备份</button><button id="backups">打开备份目录</button><button id="closeVersions">关闭</button></div><p>恢复会新建文件，当前文件保持不变。备份保存在本机。</p><div id="versionList"></div><p id="versionMsg"></p></dialog>
 <dialog id="enumEditor">
 <div class="heading"><h2>共享码表</h2><button id="unlink">解除绑定</button></div>
@@ -71,8 +163,14 @@
 <p>保存后自动启用新口径。AI 生成时会按实际表别名引用，发送前可以取消勾选。</p>
 </div><p id="ruleMsg"></p>
 <footer><button id="ruleCancel">取消</button><button class="primary" id="ruleSave">保存口径</button></footer></dialog>
-<dialog id="refPicker"><div class="heading"><h2>选择重点关注的数据表</h2><small id="refCount"></small><button id="refClose">关闭</button></div><p class="refPickerHint">选中的表作为重点关注，始终优先发送；不选择时由系统按需求自动检索本地参考。</p>
-<input id="refSearch" type="search" placeholder="搜索表名、字段或中文注释" autocomplete="off"><div id="refList"></div>
+<dialog id="refPicker" aria-labelledby="refTitle">
+  <div class="heading"><h2 id="refTitle">选择重点参考</h2><small id="refCount" aria-live="polite"></small><button id="refClose">关闭</button></div>
+  <p class="refPickerHint">优先参考所选数据集的查询逻辑和表结构。取消勾选后仍会按需求自动匹配。</p>
+  <div class="studioTabs" role="group" aria-label="参考类型">
+    <button id="refDatasets" aria-pressed="true">数据集</button><button id="refTables" aria-pressed="false">表结构</button>
+  </div>
+  <input aria-label="搜索重点参考" id="refSearch" type="search" autocomplete="off" spellcheck="false">
+  <div id="refList"></div>
 <footer><button id="refCancel">取消</button><button id="refSave" class="primary">应用选择</button></footer></dialog><dialog id="tagEditor"><h3>文件标签</h3><p id="tagTitle"></p><div id="tagPicked" class="tags"></div>
 <div class="tagEntry"><input id="tagInput" placeholder="输入标签，如 学生、月报" autocomplete="off"><button id="tagAdd">添加</button></div>
 <div id="tagGroupWrap" hidden><input id="tagGroup" type="checkbox" checked><span id="tagGroupLabel"></span></div>

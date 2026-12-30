@@ -3,6 +3,10 @@
 // 向量为本地字符 n-gram / 词项 TF-IDF 特征哈希（256 维、余弦相似度），无需模型文件与网络；
 // Apple NLContextualEmbedding 实测（Recall@5 0.123 vs 词法 0.737）不适合此场景，未采用。
 import {buildVectorIndex,vectorScores} from './vector.js'
+import {joinEvidence} from './joinEvidence.js'
+import {tables as sqlTables} from './process.js'
+import {datasetForRow} from './datasetEvidence.js'
+import {datasetProfile,prioritizeDatasets} from './datasetRank.js'
 
 const synonymGroups=[
  ['订单','order','orders'],['用户','user','users','客户','customer','customers'],
@@ -13,6 +17,8 @@ const synonymGroups=[
  ['时间','time','timestamp'],['门店','shop','store'],['状态','status'],
  ['退款','refund'],['注册','signup','register'],['活跃','active','dau'],
  ['库存','stock','inventory'],
+ ['应用系统','业务系统','系统名称','system_name','sys_name'],
+ ['数据源','datasource','data_source'],['订阅','subscribe','subscription'],
  // 教育领域。注意不等价词不合并：本科生≠研究生、学生≠本科生，故不收本科生/研究生。
  ['院系','学院','学部','系部','单位','部门','组织机构','college','department','org','dept'],
  ['老师','教师','教职工','教员','师资','teacher'],
@@ -144,9 +150,9 @@ export function parseDocMeta(r){
  return {frontmatter,body:m?body.slice(m[0].length):body,fields}
 }
 const NORM_DOC=/规范|制度|标准|口径|规则|要求|指南|办法|细则|约定|准则|业务说明/
-export function docKind(r){
+export function docKind(r){return classifyDoc(r,parseDocMeta(r).fields)}
+function classifyDoc(r,fields){
  const name=String(r.name||''),tags=(r.tags||[]).map(t=>String(t).trim())
- const {fields}=parseDocMeta(r)
  const flag=String(fields.skill||fields.type||'').toLowerCase()
  if(['true','skill','技能'].includes(flag)||tags.some(t=>/^(技能|skills?)$/i.test(t))||/^(技能|skill)\s*[:：\-]/i.test(name))return '技能'
  if(['spec','规范','规范文档','norm','rule'].includes(flag)||NORM_DOC.test(name)||tags.some(t=>/规范|制度|标准|准则/.test(t)))return '规范文档'
@@ -161,7 +167,7 @@ function vectorText(doc){
   return title+' '+title+' '+title+' '+rest
  }
  if(doc.kind==='doc'){
-  const meta=parseDocMeta(r)
+  const meta=doc.meta
   const title=[r.name,...(r.tags||[]),meta.fields.name,meta.fields.description,meta.fields.keywords].filter(Boolean).join(' ')
   return title+' '+title+' '+title+' '+meta.body.slice(0,12000)
  }
@@ -170,18 +176,19 @@ function vectorText(doc){
  return title+' '+title+' '+title+' '+text
 }
 function fieldLine(f,values,enumNote){
- return [f.name,f.type,f.pk?'主键':'',f.partition?'分区':'',f.comment,
+ return [f.name,f.type,f.pk?'主键':'',f.partition?'分区':'',f.chineseName,f.comment!==f.chineseName&&f.comment,
   f.codeTable?'关联码表 '+f.codeTable.table+' 编码列 '+f.codeTable.code+' 含义列 '+f.codeTable.label:'',
   values.length?'枚举 '+JSON.stringify(values)+(enumNote||''):''].filter(Boolean).join(' ')
 }
-export function tableReference(e){
- const lines=e.fields.slice(0,FIELD_LIMIT).map(f=>fieldLine(f,(f.enums||[]).slice(0,40)))
- const detail=['物理表 '+e.name,e.comment,'字段定义',...lines].filter(Boolean).join('\n')
- return {type:'表结构',name:e.name,text:detail.slice(0,TEXT_LIMIT),preview:e.fields.length?e.fields.length+' 个字段':'未归档字段',reasons:[]}
+export function tableReference(e,complete=false){
+ const fields=complete?e.fields:e.fields.slice(0,FIELD_LIMIT)
+ const lines=fields.map(f=>fieldLine(f,(f.enums||[]).slice(0,40)))
+ const detail=['物理表 '+e.name,e.chineseName,e.chineseName!==e.comment&&e.comment,'字段定义',...lines].filter(Boolean).join('\n')
+ return {type:'表结构',name:e.name,text:complete?detail:detail.slice(0,TEXT_LIMIT),preview:e.fields.length?e.fields.length+' 个字段':'未归档字段',reasons:[]}
 }
 // 用户手动指定为重点关注的数据表：按需生成完整参考，不预建全部字典缓存。
 export function manualReference(e){
- const ref=tableReference(e)
+ const ref=tableReference(e,true)
  ref.preview=[e.chineseName||e.comment,ref.preview].filter(Boolean).join(' · ')
  ref.manual=true
  return ref
@@ -266,62 +273,98 @@ export function recordFeedback(feedback,event={}){
 
 // ---------- BM25 倒排索引（按 map 对象 WeakMap 缓存，签名失效） ----------
 const indexCache=new WeakMap()
+export function isDataset(row){
+ const parsed=datasetForRow(row)
+ if(!parsed?.sql)return false
+ // DDL exports often finish with a SELECT of a maintenance function.
+ return !!parsed.sources.length||!(row.ddl||row.analysis?.defs?.length)
+}
 const cacheStats={builds:0,hits:0}
 export function retrievalCacheStats(){return {...cacheStats}}
-function signature(map,rows){
- let h=2166136261
- const mix=s=>{s=String(s??'');for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}h^=s.length;h=Math.imul(h,16777619)}
- let fields=0,enums=0,docs=0
+// 缓存索引所依赖的原始值，直接比较字符串引用 / 值，不逐字符哈希正文。
+// 行、表引用也需比较，避免同 ID 的团队版本替换后继续使用旧对象。
+function indexInputs(map,rows,previous){
+ const values=previous||[]
+ let pos=0
+ const check=previous?v=>values[pos++]===v:v=>{values.push(v);return true}
+ if(!check(map.size))return null
  for(const [key,e] of map){
-  mix(key);mix(e.comment);fields+=e.fields?.length||0;docs+=e.docs?.size||0
-  for(const f of e.fields||[])enums+=f.enums?.length||0
+  if(!check(key)||!check(e)||!check(e.dropped))return null
+  if(e.dropped)continue
+  if(!check(e.name)||!check(e.chineseName)||!check(e.comment)||!check(e.fields.length))return null
+  for(const f of e.fields){
+   if(!check(f.name)||!check(f.chineseName)||!check(f.comment)||!check(f.type)||
+      !check(f.bookName)||!check(f.codeTable?.table)||!check(f.enums?.length||0))return null
+   if(f.enums)for(const v of f.enums)if(!check(v.value)||!check(v.label))return null
+  }
+  if(!check(e.docs?.size??e.docs?.length??0))return null
+  let count=0
+  if(e.docs)for(const row of e.docs){
+   if(count++>=50)break
+   if(!check(row.name))return null
+  }
  }
- mix(map.size+'/'+fields+'/'+enums+'/'+docs)
- for(const r of rows||[]){
-  mix(r.kind);mix(r.id||r.name);mix(r.raw?.length||0)
-  if(r.raw){mix(r.raw.charCodeAt(0));mix(r.raw.charCodeAt(r.raw.length-1))}
-  mix(r.analysis?.queries?.length||0)
-  if(r.kind==='MD'){mix(r.body?.length||0);for(const t of r.tags||[])mix(t);mix((r.body||r.raw||'').slice(0,20000))}
+ for(const r of rows){
+  if(r.kind!=='MD'&&r.kind!=='SQL')continue
+  if(r.kind==='SQL'&&!isDataset(r))continue
+  if(!check(r)||!check(r.kind)||!check(r.id)||!check(r.name)||!check(r.raw)||
+     !check(r.body)||!check(r.tags?.length||0))return null
+  if(r.tags)for(const tag of r.tags)if(!check(tag))return null
+  if(r.kind==='SQL'){
+   if(!check(r.analysis?.queries?.length||0))return null
+   if(r.analysis?.queries)for(const name of r.analysis.queries)if(!check(name))return null
+  }
  }
- return (h>>>0).toString(36)+':'+map.size+':'+(rows?.length||0)
+ return previous&&pos!==values.length?null:values
 }
 function buildIndex(map,rows){
  const postings=new Map(),fieldNameIndex=new Map(),tableByKey=new Map()
+ const datasets=new Map()
  const tableDocs=[],historyDocs=[],docDocs=[]
+ const shortTokens=new Map()
  function newDoc(kind,key,ref){
   return {kind,key,ref,terms:new Map(),len:0}
  }
- function addText(doc,text,weight,fieldIdx=-1,zone=''){
+ function addText(doc,text,weight,fieldIdx=-1){
   if(!text)return
-  for(const [term,factor] of tokenize(text)){
+  let tokens=shortTokens.get(text)
+  if(!tokens){
+   tokens=tokenize(text)
+   if(text.length<=64)shortTokens.set(text,tokens)
+  }
+  for(const [term,factor] of tokens){
    let info=doc.terms.get(term)
-   if(!info){info={tf:0,fields:new Map(),zones:new Set()};doc.terms.set(term,info)}
+   if(!info){info={doc,tf:0,fields:null};doc.terms.set(term,info)}
    const w=weight*factor
    info.tf=Math.min(30,info.tf+w)
-   if(fieldIdx>=0)info.fields.set(fieldIdx,(info.fields.get(fieldIdx)||0)+w)
-   if(zone)info.zones.add(zone)
+   // 同一字段所有文本连续入索引。按 [字段序号, 权重, ...] 顺序存储即可。
+   if(fieldIdx>=0){
+    const fields=info.fields??=[]
+    if(fields.length&&fields[fields.length-2]===fieldIdx)fields[fields.length-1]+=w
+    else fields.push(fieldIdx,w)
+   }
   }
  }
  for(const [key,e] of map){
   if(e.dropped)continue
   const doc=newDoc('table',key,e)
-  addText(doc,e.name,7,-1,'title')
-  if(e.chineseName)addText(doc,e.chineseName,7,-1,'title')
-  if(e.comment&&e.comment!==e.chineseName)addText(doc,e.comment,6,-1,'title')
+  addText(doc,e.name,7)
+  if(e.chineseName)addText(doc,e.chineseName,7)
+  if(e.comment&&e.comment!==e.chineseName)addText(doc,e.comment,6)
   let docCount=0
-  for(const row of e.docs||[]){if(++docCount>50)break;addText(doc,row.name,1,-1,'doc')}
+  for(const row of e.docs||[]){if(++docCount>50)break;addText(doc,row.name,1)}
   e.fields.forEach((f,i)=>{
-   addText(doc,f.name,4,i,'field')
+   addText(doc,f.name,4,i)
    const label=f.chineseName||f.comment
-   if(label)addText(doc,label,4.5,i,'field')
-   if(f.comment&&f.comment!==label)addText(doc,f.comment,3,i,'field')
-   if(f.type)addText(doc,f.type,0.3,i,'field')
+   if(label)addText(doc,label,4.5,i)
+   if(f.comment&&f.comment!==label)addText(doc,f.comment,3,i)
+   if(f.type)addText(doc,f.type,0.3,i)
    for(const v of f.enums||[]){
-    addText(doc,v.label,3.5,i,'enum')
-    if(v.value)addText(doc,String(v.value),1.5,i,'enum')
+    addText(doc,v.label,3.5,i)
+    if(v.value)addText(doc,String(v.value),1.5,i)
    }
-   if(f.codeTable)addText(doc,f.codeTable.table,1.5,i,'codebook')
-   if(f.bookName)addText(doc,f.bookName,2,i,'codebook')
+   if(f.codeTable)addText(doc,f.codeTable.table,1.5,i)
+   if(f.bookName)addText(doc,f.bookName,2,i)
    const nameKey=f.name.toLowerCase()
    if(!fieldNameIndex.has(nameKey))fieldNameIndex.set(nameKey,[])
    fieldNameIndex.get(nameKey).push({doc,idx:i})
@@ -329,51 +372,70 @@ function buildIndex(map,rows){
   tableDocs.push(doc);tableByKey.set(key,doc)
  }
  for(const r of rows||[]){
-  if(r.kind!=='SQL')continue
-  if(r.analysis&&!r.analysis.queries?.length)continue
-  const doc=newDoc('history','',r)
-  addText(doc,r.name,7,-1,'title')
-  for(const name of r.analysis?.queries||[])addText(doc,name,4,-1,'ref')
-  addText(doc,(r.raw||'').slice(0,30000),0.7,-1,'body')
+  if(!isDataset(r))continue
+  const doc=newDoc('history',r.id||r.name,r)
+  doc.profile=datasetProfile(r,datasetForRow(r),map)
+  datasets.set(doc.key,doc)
+  addText(doc,r.name,7)
+  for(const tag of r.tags||[])addText(doc,tag,4)
+  for(const out of doc.profile.evidence.outputs)addText(doc,out.name,5)
+  for(const field of doc.profile.fields)addText(doc,field,3)
+  for(const name of r.analysis?.queries||[])addText(doc,name,4)
+  addText(doc,(r.raw||'').slice(0,30000),0.7)
   historyDocs.push(doc)
  }
  for(const r of rows||[]){
   if(r.kind!=='MD')continue
   const doc=newDoc('doc','doc:'+(r.id||r.name),r)
   const meta=parseDocMeta(r)
-  addText(doc,r.name,7,-1,'title')
-  for(const tag of r.tags||[])addText(doc,tag,3,-1,'tag')
+  doc.meta=meta
+  doc.docKind=classifyDoc(r,meta.fields)
+  addText(doc,r.name,7)
+  for(const tag of r.tags||[])addText(doc,tag,3)
   for(const key of ['name','description','keywords','when','title']){
    const val=meta.fields[key]
-   if(val)addText(doc,val,4,-1,'meta')
+   if(val)addText(doc,val,4)
   }
-  addText(doc,meta.body.slice(0,30000),0.7,-1,'body')
+  addText(doc,meta.body.slice(0,30000),0.7)
   docDocs.push(doc)
  }
- let tableLen=0,historyLen=0,docLen=0
- for(const doc of [...tableDocs,...historyDocs,...docDocs]){
-  doc.len=[...doc.terms.values()].reduce((n,info)=>n+info.tf,0)||1
-  if(doc.kind==='table')tableLen+=doc.len
-  else if(doc.kind==='history')historyLen+=doc.len
-  else docLen+=doc.len
+ shortTokens.clear()
+ const lengths={table:0,history:0,doc:0}
+ const groups={table:tableDocs,history:historyDocs,doc:docDocs}
+ const vectorDocs=[...tableDocs,...historyDocs,...docDocs]
+ for(const doc of vectorDocs){
   for(const [term,info] of doc.terms){
+   doc.len+=info.tf
    let posting=postings.get(term)
    if(!posting){posting={table:0,history:0,doc:0,list:[]};postings.set(term,posting)}
    posting[doc.kind]++
-   posting.list.push({doc,info})
+   posting.list.push(info)
   }
+  doc.terms=null
+  doc.len=doc.len||1
+  lengths[doc.kind]+=doc.len
  }
- const vectorDocs=[...tableDocs,...historyDocs,...docDocs]
+ // IDF 和 BM25 的长度归一化只依赖索引，查询时只需乘以查询词权重。
+ const K1=1.2,B=0.75
+ for(const [kind,docs] of Object.entries(groups)){
+  if(!docs.length)continue
+  const avg=lengths[kind]/docs.length
+  for(const doc of docs)doc.norm=K1*(1-B+B*doc.len/avg)
+ }
+ for(const posting of postings.values()){
+  for(const kind of ['table','history','doc']){
+   const n=groups[kind].length,df=posting[kind]
+   if(df)posting[kind]=Math.log(1+(n-df+0.5)/(df+0.5))
+  }
+  for(const info of posting.list)info.tf=info.tf*(K1+1)/(info.tf+info.doc.norm)
+ }
  const vectorIndex=buildVectorIndex(vectorDocs.map(vectorText))
- return {postings,fieldNameIndex,tableByKey,tableDocs,historyDocs,docDocs,vectorDocs,vectorIndex,
-  avgTableLen:tableDocs.length?tableLen/tableDocs.length:1,
-  avgHistoryLen:historyDocs.length?historyLen/historyDocs.length:1,
-  avgDocLen:docDocs.length?docLen/docDocs.length:1}
+ return {postings,fieldNameIndex,tableByKey,datasets,docDocs,vectorDocs,vectorIndex,labels:new Map()}
 }
 function getIndex(map,rows){
- const sig=signature(map,rows)
  const cached=indexCache.get(map)
- if(cached&&cached.sig===sig){cacheStats.hits++;return cached.index}
+ if(cached&&indexInputs(map,rows,cached.sig)){cacheStats.hits++;return cached.index}
+ const sig=indexInputs(map,rows)
  const index=buildIndex(map,rows)
  indexCache.set(map,{sig,index})
  cacheStats.builds++
@@ -381,51 +443,141 @@ function getIndex(map,rows){
 }
 
 const normalized=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/\s+/g,'')
-function exactPart(label,queryNorm,min=2){
- if(!label)return ''
- const parts=[label,...label.split(/[（(]/)[0].split(/[_，,、；;：:\s/]+/)]
- return parts.filter(x=>normalized(x).length>=min&&queryNorm.includes(normalized(x)))
-  .sort((a,b)=>b.length-a.length)[0]||''
+function exactMatcher(labels,queryNorm){
+ // 词片随索引复用。查询命中只在本次检索中缓存，避免保留用户输入。
+ const hits=new Map(),enumHits=new Map()
+ return (label,min=2)=>{
+  if(!label)return ''
+  const memo=min===1?enumHits:hits
+  const known=memo.get(label)
+  if(known!==undefined)return known
+  let parts=labels.get(label)
+  if(!parts){
+   parts=[{text:label,norm:normalized(label)}]
+   for(const text of label.split(/[（(]/)[0].split(/[_，,、；;：:\s/]+/)){
+    if(text&&text!==label)parts.push({text,norm:normalized(text)})
+   }
+   labels.set(label,parts)
+  }
+  let hit=''
+  for(const {text,norm} of parts){
+   if(text.length>hit.length&&norm.length>=min&&queryNorm.includes(norm))hit=text
+  }
+  memo.set(label,hit)
+  return hit
+ }
 }
 const isJoinKey=f=>/(_id|_code|_key)$/i.test(f.name)||/(org|dept|date|time)/i.test(f.name)
  ||/(^|_)dt$/i.test(f.name)||/单位|部门|日期/.test(f.comment||'')
 const isOds=name=>/(^|\.)ods[_.]/i.test(name)||/_ods(_|$)/i.test(name)||/(^|\.)raw[_.]/i.test(name)
 
-export function retrieve(q,map,rows,ruleFields=[],feedback=null){
+// Excerpt only ordinary explanatory documents. Skills and business
+// specifications retain their original ordered instructions.
+function matchingSections(body,words){
+ if(body.length<900||!words.length)return ''
+ const sections=[]
+ let fence='',lines=[]
+ for(const line of body.slice(0,30000).split('\n')){
+  const marker=/^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+  if(marker){
+   if(!fence)fence=marker
+   else if(marker.startsWith(fence)&&line.trim()===marker)fence=''
+  }
+  if(!fence&&/^#{1,6}\s/.test(line)&&lines.length){
+   sections.push(lines.join('\n').trim());lines=[]
+  }
+  lines.push(line)
+ }
+ if(!fence&&body.length<=30000)sections.push(lines.join('\n').trim())
+ let picked=[],length=0
+ for(const text of sections){
+  const low=text.toLowerCase()
+  if(!words.some(w=>low.includes(w)))continue
+  if(length+text.length+2>DOC_TEXT_LIMIT)continue
+  picked.push(text)
+  length+=text.length+2
+ }
+ if(!picked.length||length>=body.length)return ''
+ return picked.join('\n\n')
+}
+
+// The studio owns one immutable catalog snapshot between refreshes. Defer
+// indexing until there is a query, then reuse it without walking every field.
+export function snapshotRetriever(map,rows){
+ let index
+ return (q,ruleFields=[],feedback=null,options)=>rank(q,map,()=>index??=buildIndex(map,rows),ruleFields,feedback,options)
+}
+// Other callers may mutate dictionaries or rows in place.
+export function retrieve(q,map,rows,ruleFields=[],feedback=null,options){
+ return rank(q,map,()=>getIndex(map,rows||[]),ruleFields,feedback,options)
+}
+// 资料库允许手工改写血缘。analysis.queries 用于召回；statements 保留
+// 原 SQL 每条语句的读写表，用于排除。仅为入选的历史片段缓存，沿用索引失效规则。
+function physicalTables(doc){
+ if(!doc.physicalTables){
+  const statements=doc.ref.analysis?.statements
+  const names=statements?.length?statements.flatMap(s=>[...(s.reads||[]),...(s.writes||[])]):
+   sqlTables(doc.ref.raw||'').map(r=>r.name)
+  doc.physicalTables=[...new Set(names.map(name=>name.toLowerCase()))]
+ }
+ return [...doc.physicalTables]
+}
+// A small budget must preserve both sides of a requested comparison.
+// Keep expressions intact: an arbitrary slice can silently change a query.
+function datasetSummary({sql,outputs,grouping,sources,sections},keys,terms,large){
+ const important=outputs.filter(o=>{
+  const name=normalized(o.name)
+  return terms.some(t=>name.includes(t.term))||/\b(?:sum|count|avg|min|max)\s*\(/i.test(o.expression)
+ })
+ const ranked=[...new Set([...keys,...important,...outputs])]
+ const parts=['结构摘要（非完整 SQL）']
+ if(sections.from?.length<=(large?2400:150)&&!/^with\b/i.test(sql))parts.push(sections.from)
+ else if(sources.length)parts.push('来源 '+sources.slice(0,8).join(', '))
+ const mappings=[]
+ for(const {name,expression} of ranked){
+  const field=expression&&expression!==name?expression+' AS '+name:name
+  if(field.length>(large?500:120))continue
+  mappings.push(field)
+  if(mappings.length>=(large?20:6)||mappings.join(', ').length>(large?1500:160))break
+ }
+ const outline=[parts[0],sources.length?'来源 '+sources.slice(0,3).join(', '):'',
+  mappings.length?'输出 '+mappings.slice(0,2).join(', '):''].filter(Boolean).join('\n')
+ if(mappings.length)parts.push('输出 '+mappings.join(', '))
+ for(const clause of [sections.where,grouping,sections.having])if(clause&&clause.length<=(large?900:180))parts.push(clause)
+ return {outline,summary:parts.join('\n')}
+}
+function rank(q,map,resolveIndex,ruleFields,feedback,{pinnedDatasets,request,prior=[]}={}){
  q=String(q||'')
  const ruleSet=new Set((ruleFields||[]).map(f=>String(f).toLowerCase()))
- if(!q.trim()&&!ruleSet.size)return []
- const index=getIndex(map,rows||[])
+ if(!q.trim()&&!ruleSet.size&&!pinnedDatasets?.size)return []
+ const index=resolveIndex()
  const terms=queryTerms(q)
  const queryNorm=normalized(q),queryLow=q.toLowerCase()
+ const exactPart=exactMatcher(index.labels,queryNorm)
  const fb=sanitizeFeedback(feedback)
  const candidates=new Map()
  const candidate=doc=>{
   let c=candidates.get(doc)
-  if(!c){c={doc,score:0,fieldScores:new Map(),synonyms:new Map(),exact:false,
-   titleHit:'',fieldHits:new Map(),enumHits:new Map(),ruleHits:new Set(),
+  if(!c){c={doc,score:0,fieldScores:new Map(),synonyms:null,exact:false,
+   titleHit:'',fieldHits:null,enumHits:null,ruleHits:null,
    lineageFrom:'',historyBoost:false,feedbackBoost:0};candidates.set(doc,c)}
   return c
  }
  // BM25：只走倒排表。
- const K1=1.2,B=0.75
  for(const {term,weight,via,synonym} of terms){
   const posting=index.postings.get(term)
   if(!posting)continue
-  for(const {doc,info} of posting.list){
-   const n=doc.kind==='table'?index.tableDocs.length:doc.kind==='history'?index.historyDocs.length:index.docDocs.length
-   const df=posting[doc.kind]
-   if(!n||!df)continue
-   const idf=Math.log(1+(n-df+0.5)/(df+0.5))
-   const avg=doc.kind==='table'?index.avgTableLen:doc.kind==='history'?index.avgHistoryLen:index.avgDocLen
-   const tfScore=info.tf*(K1+1)/(info.tf+K1*(1-B+B*doc.len/avg))
-   const contrib=weight*idf*tfScore
+  const viaKey=via&&via+'→'+synonym,reason=via&&{via,synonym}
+  for(const {doc,tf,fields} of posting.list){
+   const factor=weight*posting[doc.kind]
    const c=candidate(doc)
-   c.score+=contrib
+   c.score+=factor*tf
    if(doc.kind==='doc'){if(!c.docHits)c.docHits=new Map();c.docHits.set(term,Math.max(c.docHits.get(term)||0,weight))}
-   if(via)c.synonyms.set(via+'→'+synonym,{via,synonym})
-   for(const [idx,w] of info.fields){
-    c.fieldScores.set(idx,(c.fieldScores.get(idx)||0)+weight*idf*Math.min(w,6)/4)
+   if(via&&doc.kind==='table')(c.synonyms??=new Map()).set(viaKey,reason)
+   if(fields)(c.concepts??=new Set()).add(via||term)
+   if(fields)for(let i=0;i<fields.length;i+=2){
+    const idx=fields[i]
+    c.fieldScores.set(idx,(c.fieldScores.get(idx)||0)+factor*Math.min(fields[i+1],6)/4)
    }
   }
  }
@@ -433,15 +585,20 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
  for(const name of ruleSet){
   for(const {doc,idx} of index.fieldNameIndex.get(name)||[]){
    const c=candidate(doc)
+   c.ruleHits??=new Set()
    if(!c.ruleHits.has(idx)){c.ruleHits.add(idx);c.score+=55;c.fieldScores.set(idx,(c.fieldScores.get(idx)||0)+55)}
   }
  }
  // 反馈 term 关联可召回词法未命中的表（用户此前为同类需求手动选过）。
- const fbLookup=[...new Set([...feedbackTerms(q),...terms.filter(t=>!t.via).map(t=>t.term)])]
+ const fbLookup=Object.keys(fb.terms).length?new Set([...feedbackTerms(q),...terms.filter(t=>!t.via).map(t=>t.term)]):[]
+ const termBoosts=new Map()
  for(const term of fbLookup){
   for(const [key,count] of Object.entries(fb.terms[term]||{})){
    const doc=index.tableByKey.get(key)
-   if(doc&&count>0)candidate(doc)
+   if(doc&&count>0){
+    candidate(doc)
+    termBoosts.set(doc,(termBoosts.get(doc)||0)+Math.min(count,5)*4)
+   }
   }
  }
  // 本地向量召回：对词法候选与额外文档计算余弦相似度，超阈值加权并补充候选。
@@ -459,7 +616,7 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
  }
  // 规范文档与技能：默认纳入参考（不依赖需求关键词）；说明文档需被关键词或向量命中。
  for(const doc of index.docDocs||[]){
-  const kind=docKind(doc.ref)
+  const kind=doc.docKind
   if(kind==='说明文档')continue
   const c=candidate(doc)
   c.score+=kind==='技能'?2.4:1.6
@@ -468,32 +625,37 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
  for(const c of candidates.values()){
   const doc=c.doc
   if(doc.kind==='history'||doc.kind==='doc'){
-   const hit=exactPart(doc.ref.name,queryNorm)
+   const hit=exactPart(doc.ref.name)
    if(hit){c.score+=(doc.kind==='doc'?55:50)+hit.length*3;c.exact=true;c.titleHit=hit}
    if(doc.kind==='doc'){
     for(const tag of doc.ref.tags||[]){
-     const th=exactPart(tag,queryNorm,2)
+     const th=exactPart(tag)
      if(th){c.titleHit=c.titleHit||th;c.score+=28+th.length*2;c.exact=true}
     }
-    for(const val of Object.values(parseDocMeta(doc.ref).fields)){
-     const mh=exactPart(val,queryNorm,2)
+    for(const val of Object.values(doc.meta.fields)){
+     const mh=exactPart(val)
      if(mh){c.titleHit=c.titleHit||mh;c.score+=22+mh.length*2;c.exact=true;break}
     }
    }
    continue
   }
   const e=doc.ref
-  const title=exactPart(e.chineseName||e.comment,queryNorm)||exactPart(e.name,queryNorm)
+  const title=exactPart(e.chineseName||e.comment)||exactPart(e.name)
   if(title){c.titleHit=title;c.exact=true;c.score+=70+title.length*4}
   if(e.name.length>=3&&queryLow.includes(e.name.toLowerCase())){c.exact=true;c.score+=90}
   let fieldBoost=0,enumBoost=0
   for(const idx of c.fieldScores.keys()){
    const f=e.fields[idx]
    if(!f)continue
-   const label=exactPart(f.chineseName||f.comment,queryNorm)||exactPart(f.name,queryNorm)
-   if(label&&fieldBoost<90){c.fieldHits.set(idx,label);fieldBoost+=25+label.length*3;c.exact=true}
-   const enums=(f.enums||[]).filter(v=>exactPart(v.label,queryNorm,1))
-   if(enums.length&&enumBoost<60){c.enumHits.set(idx,enums);enumBoost+=30;c.exact=true}
+   if(fieldBoost<90){
+    const label=exactPart(f.chineseName||f.comment)||exactPart(f.name)
+    if(label){(c.fieldHits??=new Map()).set(idx,label);fieldBoost+=25+label.length*3;c.exact=true}
+   }
+   if(enumBoost<60&&f.enums?.length){
+    const enums=f.enums.filter(v=>exactPart(v.label,1))
+    if(enums.length){(c.enumHits??=new Map()).set(idx,enums);enumBoost+=30;c.exact=true}
+   }
+   if(fieldBoost>=90&&enumBoost>=60)break
   }
   c.score+=Math.min(fieldBoost,90)+Math.min(enumBoost,60)
   if(c.score>0)c.score+=Math.min(e.docs?.size||0,5)*1.5
@@ -502,29 +664,48 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
   const entry=fb.tables[c.doc.key]
   let boost=0
   if(entry)boost+=Math.min(entry.added,5)*6+Math.min(entry.kept,5)*3-Math.min(entry.removed,5)*8
-  let termBoost=0
-  for(const term of fbLookup)termBoost+=Math.min(fb.terms[term]?.[c.doc.key]||0,5)*4
-  boost+=Math.min(termBoost,30)
+  boost+=Math.min(termBoosts.get(doc)||0,30)
   c.feedbackBoost=Math.max(-45,Math.min(60,boost))
   c.score+=c.feedbackBoost
  }
- const tableCandidates=()=>[...candidates.values()]
-  .filter(c=>c.doc.kind==='table'&&c.doc.ref.fields.length&&c.score>0)
-  .sort((a,b)=>b.score-a.score||(b.doc.ref.docs?.size||0)-(a.doc.ref.docs?.size||0)||a.doc.ref.name.localeCompare(b.doc.ref.name))
+ // 两次只需前 3 / 10 张表，保持同分候选的原始顺序，无需全量排序。
+ const compareTable=(a,b)=>b.score-a.score||(b.doc.ref.docs?.size||0)-(a.doc.ref.docs?.size||0)||a.doc.ref.name.localeCompare(b.doc.ref.name)
+ const tableCandidates=limit=>{
+  const best=[]
+  for(const c of candidates.values()){
+   if(c.doc.kind!=='table'||!c.doc.ref.fields.length||!(c.score>0))continue
+   let pos=best.length
+   while(pos>0&&compareTable(c,best[pos-1])<0)pos--
+   if(pos===limit)continue
+   best.splice(pos,0,c)
+   if(best.length>limit)best.pop()
+  }
+  return best
+ }
+ for(const id of pinnedDatasets||[]){
+  const doc=index.datasets.get(id)
+  if(doc)candidate(doc)
+ }
  const historyCandidates=[...candidates.values()]
-  .filter(c=>c.doc.kind==='history'&&c.score>0)
+  .filter(c=>c.doc.kind==='history')
   .sort((a,b)=>b.score-a.score)
+ let primary=prioritizeDatasets(historyCandidates,request??q,pinnedDatasets,terms)
+ for(const previous of prior){
+  if(primary.length)break
+  primary=prioritizeDatasets(historyCandidates,previous,pinnedDatasets,terms)
+ }
+ const preferred=new Set(primary)
  // 历史 SQL 命中可带动其引用表（标题语义往往比表注释更贴近需求说法）。
- for(const h of historyCandidates.slice(0,5)){
+ for(const h of new Set([...primary,...historyCandidates.slice(0,MAX_HISTORY)])){
   for(const name of h.doc.ref.analysis?.queries||[]){
    const doc=index.tableByKey.get(name.toLowerCase())
    if(!doc||!doc.ref.fields.length)continue
-   const c=candidate(doc),target=h.score*0.35
+   const c=candidate(doc),target=preferred.has(h)?Math.max(60,h.score):h.score*0.35
    if(c.score<target){c.score=target;c.historyBoost=true}
   }
  }
  // 血缘一跳扩展（降权）：核心表上下游以核心分 22% 进入候选。
- for(const core of tableCandidates().slice(0,3)){
+ for(const core of tableCandidates(3)){
   const e=core.doc.ref
   for(const neighbor of [...e.up.keys(),...e.down.keys()]){
    const doc=index.tableByKey.get(neighbor.name.toLowerCase())
@@ -533,17 +714,17 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
    if(c.score<target){c.score=target;c.lineageFrom=e.name}
   }
  }
- const chosen=tableCandidates().slice(0,MAX_TABLES)
+ const chosen=tableCandidates(MAX_TABLES)
  // MD 文档：技能 > 规范文档 > 说明文档；技能/规范文档默认带，说明文档需命中关键词。
  const docRank=kind=>kind==='技能'?14:kind==='规范文档'?8:0
  const docCandidates=[...candidates.values()].filter(c=>c.doc.kind==='doc')
-  .map(c=>({c,kind:docKind(c.doc.ref)}))
+  .map(c=>({c,kind:c.doc.docKind}))
   .filter(({c,kind})=>kind!=='说明文档'||c.exact||(c.vectorSim||0)>=0.28||(c.baseScore||0)>=0.25)
   .sort((a,b)=>(docRank(b.kind)+b.c.score)-(docRank(a.kind)+a.c.score)||(b.c.doc.ref.time||0)-(a.c.doc.ref.time||0))
   .map(x=>x.c)
  const docItems=[]
  for(const c of docCandidates.slice(0,MAX_DOCS)){
-  const r=c.doc.ref,body=String(r.body||r.raw||'').trim(),kind=docKind(r)
+  const r=c.doc.ref,body=String(r.body||r.raw||'').trim(),kind=c.doc.docKind
   const text=body.length>DOC_TEXT_LIMIT?body.slice(0,DOC_TEXT_LIMIT)+'\n\n（文档较长，已截断；全文共 '+body.length+' 字符，可在资料库查看全文）':body
   const words=[...(c.docHits||new Map()).entries()].filter(([t])=>t.length>=2).sort((a,b)=>b[1]-a[1]).map(([t])=>t).slice(0,4)
   const reasons=[]
@@ -551,17 +732,19 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
   if(words.length)reasons.push('关键词 '+words.join('、'))
   if((c.vectorSim||0)>=VECTOR_REASON_SIM)reasons.push('向量相似 '+c.vectorSim.toFixed(2))
   if(!reasons.length)reasons.push('默认参考')
-  docItems.push({type:kind,name:r.name,text,preview:reasons.join(' · '),reasons,score:Math.round(c.score*10)/10,doc:true})
+  const excerpt=kind==='说明文档'?matchingSections(body,words):''
+  docItems.push({type:kind,name:r.name,text,excerpt,preview:reasons.join(' · '),reasons,score:Math.round(c.score*10)/10,doc:true,sourceId:r.id,background:!c.exact})
  }
  const items=[...docItems]
  for(const c of chosen){
   const e=c.doc.ref
+  const fieldHits=c.fieldHits||new Map(),enumHits=c.enumHits||new Map()
   const lineageOnly=!!c.lineageFrom&&!c.fieldScores.size&&!c.exact
   const mapping=[]
   if(c.titleHit&&c.titleHit!==e.name)mapping.push(c.titleHit+' → '+e.name)
   const relevant=[...c.fieldScores.entries()].filter(([,s])=>s>0).sort((a,b)=>b[1]-a[1])
-  for(const [idx,label] of c.fieldHits)if(label!==e.fields[idx].name)mapping.push(label+' → '+e.fields[idx].name)
-  for(const [idx,enums] of c.enumHits)for(const v of enums)mapping.push(v.label+' → '+e.fields[idx].name+' = '+JSON.stringify(v.value))
+  for(const [idx,label] of fieldHits)if(label!==e.fields[idx].name)mapping.push(label+' → '+e.fields[idx].name)
+  for(const [idx,enums] of enumHits)for(const v of enums)mapping.push(v.label+' → '+e.fields[idx].name+' = '+JSON.stringify(v.value))
   // 字段裁剪：小表全发；大表只发相关字段 + 主键/分区/疑似 JOIN 键/口径字段。
   let sendIdx
   if(e.fields.length<=SMALL_TABLE_FIELDS){
@@ -577,7 +760,7 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
    sendIdx=[...picked].sort((a,b)=>a-b)
   }
   const lines=sendIdx.map(idx=>{
-   const f=e.fields[idx],matched=c.enumHits.get(idx)||[]
+   const f=e.fields[idx],matched=enumHits.get(idx)||[]
    const values=[...matched,...(f.enums||[]).filter(v=>!matched.includes(v))].slice(0,ENUM_VALUE_CAP)
    const note=(f.enums||[]).length>values.length?'（枚举共 '+(f.enums||[]).length+' 个，已截断）':''
    return fieldLine(f,values,note)
@@ -590,7 +773,7 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
   // 命中理由
   const reasons=[]
   const labels=[e.chineseName,e.comment,...e.fields.map(f=>f.chineseName||f.comment)].filter(Boolean)
-  for(const {via,synonym} of c.synonyms.values()){
+  for(const {via,synonym} of c.synonyms?.values()||[]){
    if(labels.some(label=>label.includes(synonym))&&reasons.length<3)reasons.push('命中 '+synonym+'←'+via)
   }
   if(c.titleHit&&!reasons.length)reasons.push('命中 '+c.titleHit)
@@ -598,8 +781,8 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
    const f=e.fields[idx],label=f.chineseName||f.comment||f.name
    reasons.push('字段 '+String(label).slice(0,16))
   }
-  for(const enums of c.enumHits.values())for(const v of enums.slice(0,2))reasons.push('枚举 '+v.label)
-  for(const idx of c.ruleHits)reasons.push('口径字段 '+e.fields[idx].name)
+  for(const enums of enumHits.values())for(const v of enums.slice(0,2))reasons.push('枚举 '+v.label)
+  for(const idx of c.ruleHits||[])reasons.push('口径字段 '+e.fields[idx].name)
   if(c.historyBoost)reasons.push('历史 SQL 关联')
   if(c.feedbackBoost>=6)reasons.push('曾手动选用')
   if((c.vectorSim||0)>=VECTOR_REASON_SIM)reasons.push('向量相似 '+c.vectorSim.toFixed(2))
@@ -607,7 +790,10 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
   const uniqueReasons=[...new Set(reasons)].slice(0,6)
   items.push({type:'表结构',name:e.name,text:detail.slice(0,TEXT_LIMIT),
    preview:uniqueReasons.join(' · ')||[...new Set(mapping)].slice(0,8).join('　'),
-   reasons:uniqueReasons,score:Math.round(c.score*10)/10})
+   reasons:uniqueReasons,score:Math.round(c.score*10)/10,
+   evidence:{ranked:relevant.map(([idx])=>idx),exact:[...fieldHits.keys()],enumMatches:[...enumHits.entries()],
+    title:!!c.titleHit,lineageOnly,historyBoost:!!c.historyBoost,rule:!!c.ruleHits?.size,base:c.baseScore||0,
+    concepts:[...c.concepts||[]],synonyms:[...c.synonyms?.values()||[]].map(x=>x.synonym)}})
  }
  const edges=new Set()
  for(const c of chosen){
@@ -617,37 +803,38 @@ export function retrieve(q,map,rows,ruleFields=[],feedback=null){
  }
  if(edges.size)items.push({type:'表血缘',name:Math.min(edges.size,20)+' 条关系',
   text:[...edges].slice(0,20).join('\n'),preview:'血缘关联',reasons:['血缘关联']})
- // 历史 SQL：与已选表关联者加权，截取与查询词相关的片段并脱敏。
+ // Select each requested business source first. Table affinity is only a
+ // tie-breaker for additional examples, never a prerequisite for a dataset.
  const chosenNames=new Set(chosen.map(c=>c.doc.key))
  for(const h of historyCandidates){
-  const queries=h.doc.ref.analysis?.queries||[]
-  if(queries.some(name=>chosenNames.has(name.toLowerCase())))h.score+=10
-  else if(chosen.some(c=>c.doc.ref.sql?.has(h.doc.ref)))h.score+=10
+  if(h.doc.ref.analysis?.queries?.some(name=>chosenNames.has(name.toLowerCase())))h.score+=10
+  h.score+=h.similarity||0
  }
- const sanitize=sql=>sql.replace(/'(?:''|\\.|[^'])*'/g,"'?'")
-  .replace(/--[^\n]*|\/\*[\s\S]*?\*\//g,' ').replace(/\b\d{6,}\b/g,'?').trim()
- for(const h of historyCandidates.sort((a,b)=>b.score-a.score).slice(0,MAX_HISTORY)){
-  const sql=sanitize(h.doc.ref.raw||'')
-  let text=sql.slice(0,1800)
-  if(sql.length>1800){
-   const low=sql.toLowerCase(),positions=[]
-   for(const {term,weight} of terms){
-    let at=low.indexOf(term)
-    while(at>=0&&positions.length<200){positions.push({at,weight});at=low.indexOf(term,at+term.length)}
-   }
-   let best=null
-   for(const {at} of positions){
-    const start=Math.max(0,Math.min(at-400,sql.length-1800))
-    const seen=new Set();let value=0
-    for(const p of positions)if(p.at>=start&&p.at<start+1800&&!seen.has(p.at)){seen.add(p.at);value+=p.weight}
-    if(!best||value>best.value)best={start,value}
-   }
-   if(best&&best.start>0)text='…'+sql.slice(best.start,best.start+1798)+'…'
-  }
-  const reasons=h.titleHit?['命中 '+h.titleHit]:['历史 SQL 关联']
-  items.push({type:'历史 SQL',name:h.doc.ref.name,text,preview:reasons.join(' · '),reasons,
-   score:Math.round(h.score*10)/10})
+ const extra=historyCandidates.filter(h=>!preferred.has(h)).sort((a,b)=>b.score-a.score)
+ const remaining=Math.max(0,MAX_HISTORY-primary.filter(h=>!h.pinned).length)
+ const datasets=[]
+ for(const h of [...primary,...extra.slice(0,remaining)]){
+  const {ref,profile,key}=h.doc
+  const {sql,outputs,grouping,rawLength}=profile.evidence
+  const joins=h.doc.joins??=(sql.length<=60000?joinEvidence(sql,map):[])
+  const names=physicalTables(h.doc)
+  const reasons=[h.reason||(h.titleHit?'命中 '+h.titleHit:'历史 SQL 关联')]
+  if(h.keys.length)reasons.push('候选列 '+h.keys.map(o=>o.name).join('、'))
+  if(h.operation)reasons.push(h.operation)
+  if(outputs.length)reasons.push(outputs.length+' 个输出字段')
+  if(grouping)reasons.push('有分组')
+  if(profile.evidence.sections.where)reasons.push('有筛选')
+  const main=preferred.has(h)
+  const hint=h.key&&h.keys.length?'「'+h.key+'」候选输出（待核对） '+h.keys.map(o=>o.name).join('、')+'\n':''
+  const limit=h.pinned?Infinity:main?TEXT_LIMIT:1800
+  const {summary,outline}=datasetSummary(profile.evidence,h.keys,terms,sql.length>limit)
+  const text=hint+(sql.length>limit?summary:sql)
+  datasets.push({type:'历史 SQL',name:ref.name,sourceId:key,text,summary:hint+summary,outline:hint+outline,
+   preview:reasons.join(' · '),reasons,score:Math.round(h.score*10)/10,
+   tables:[...(ref.analysis?.queries||[])],titleHit:!!h.titleHit,physicalTables:names,
+   reads:profile.evidence.sources,outputs,grouping,masked:sql.includes('?')||sql.includes('/*参数省略*/'),
+   focus:!!h.pinned,datasetMatch:main,truncated:rawLength>1800||sql.length>limit,
+   summarized:sql.length>limit,joins:joins.map(j=>({...j,pairs:j.pairs.map(p=>[...p])}))})
  }
- // 自动结果保留全部命中项（已受 top-N 与单条长度约束）；预算由调用方按设置决定。
- return items
+ return [...datasets.slice(0,primary.length),...items,...datasets.slice(primary.length)]
 }

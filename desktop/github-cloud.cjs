@@ -1,7 +1,7 @@
 // Shared by Node and the isolated JavaScriptCore context. Only native hosts
 // execute HTTPS, secure storage and atomic cache operations. Never run in a renderer.
 'use strict'
-module.exports = function githubCloud({resource,githubName,validate,plan}) {
+module.exports = function githubCloud({resource,githubName,validate,plan,stampCreator}) {
   // GitHub App public identifier. The device flow never needs a client secret.
   const appClientId='Iv23liOimuWScM9NX9iK'
   const manifestPath='queryshelf.team.json'
@@ -152,6 +152,12 @@ module.exports = function githubCloud({resource,githubName,validate,plan}) {
       const join=r.mode==='join',edit=r.mode==='edit'
       if (!['join','verify','pull','preview','confirm','edit','rollback'].includes(r.mode)) throw Error('请使用「预览同步」发布资料。')
       const old=input.cache
+      let viewer=''
+      try {
+        const me=yield* api('/user')
+        if (typeof me.login==='string') viewer=me.login.trim()
+      } catch {}
+      if (!viewer && typeof old?.viewer==='string') viewer=old.viewer
       const name=join?r.name:old?.name
       const id=join?r.id:old?.id
       const remote='https://github.com/'+name
@@ -172,10 +178,30 @@ module.exports = function githubCloud({resource,githubName,validate,plan}) {
       if ((edit||r.mode==='confirm'||r.mode==='rollback') && (!old || old.head!==head || (edit && r.head!==head) || (r.mode==='rollback' && r.head && r.head!==old.head))) throw Error(stale)
       const current=head===old?.head ? {files:old.files,manifest:old.manifest,oids:old.oids,sizes:old.sizes} : yield* snapshot(api,base,version,old,access)
       validate(current.files)
+      const creatorCache={...(old?.creators||{})}
+      function* enrichCreators(targetFiles) {
+        for (const [path,row] of Object.entries(targetFiles)) {
+          if (!path.startsWith('rows/') || !row || typeof row!=='object' || Array.isArray(row) || String(row.createdBy||'').trim()) continue
+          let creator=creatorCache[path]
+          if (!creator) {
+            try {
+              const commits=yield* api(base+'/commits?sha='+encodeURIComponent(branch)+'&path='+encodeURIComponent(path)+'&per_page=100')
+              if (Array.isArray(commits)&&commits.length) {
+                const first=commits[commits.length-1]
+                creator=String(first?.author?.login||first?.commit?.author?.name||'').trim()
+              }
+            } catch {}
+            if (!creator) creator=String(old?.files?.[path]?.createdBy||viewer||'').trim()
+            if (creator) creatorCache[path]=creator
+          }
+          if (creator) row.createdBy=creator
+        }
+      }
+      yield* enrichCreators(current.files)
       const history=latest.map(v=>({id:v.sha.slice(0,12),sha:v.sha,at:Date.parse(v.commit.author.date)||0,
-        author:v.commit.author.name,title:v.commit.message.split('\n')[0]}))
-      const state={cloud:true,revision:head,branch,remote,upstream:'GitHub/'+branch,lastCommit:head.slice(0,12),lastCommitAt:history[0].at,lastSync:Date.now(),history}
-      const cache={...current,head,state,name,id,prior:old?.prior||{}}
+        author:v.author?.login||v.commit.author.name,title:v.commit.message.split('\n')[0]}))
+      const state={cloud:true,revision:head,branch,remote,upstream:'GitHub/'+branch,lastCommit:head.slice(0,12),lastCommitAt:history[0].at,lastSync:Date.now(),history,viewer}
+      const cache={...current,head,state,name,id,viewer,creators:creatorCache,prior:old?.prior||{}}
       const paths=new Set([...Object.keys(old?.oids||{}),...Object.keys(current.oids)])
       const downloaded=[...paths].filter(p=>old?.oids[p]!==current.oids[p]).length
       if (join||r.mode==='pull'||r.mode==='preview') checked(yield {cache})
@@ -194,6 +220,7 @@ module.exports = function githubCloud({resource,githubName,validate,plan}) {
         const targetSnap=yield* snapshot(api,base,targetVersion,null,access)
         const targetFiles=targetSnap.files
         validate(targetFiles)
+        yield* enrichCreators(targetFiles)
         const entries=[], final={...current.files}, sizes={...current.sizes}
         const allPaths=[...new Set([...Object.keys(current.files),...Object.keys(targetFiles)])].sort()
         for (const path of allPaths) {
@@ -230,16 +257,17 @@ module.exports = function githubCloud({resource,githubName,validate,plan}) {
         state.revision=sha
         state.lastCommit=sha.slice(0,12)
         state.lastCommitAt=Date.parse(commit.author.date)||Date.now()
-        state.history=[{id:state.lastCommit,sha,at:state.lastCommitAt,title:message,author:commit.author.name},...history].slice(0,12)
+        state.history=[{id:state.lastCommit,sha,at:state.lastCommitAt,title:message,author:viewer||commit.author.name},...history].slice(0,12)
         checked(yield {cache})
         return {ok:true,pushed,changed:entries.length,message:'已回滚到 '+target.slice(0,7)+' 并推送。'}
       }
       const files=current.files
-      const {changes,next}=edit ? {changes:[],next:cache.prior} : plan({...input,prior:cache.prior},files,hash)
+      const {changes,next}=edit ? {changes:[],next:cache.prior} : plan({...input,prior:cache.prior},files,hash,viewer)
       if (edit) for (const [path,local] of Object.entries(r.files||{})) {
-        if (!resource.test(path)||(!local&&local!==null)) throw Error('团队文件无效。')
-        if (local===null?!files[path]:files[path]&&hash(local)===hash(files[path])) continue
-        changes.push({path,local})
+        if (!resource.test(path)||(local!==null&&(!local||typeof local!=='object'||Array.isArray(local)))) throw Error('团队文件无效。')
+        const stamped=local===null?null:stampCreator(path,local,files[path],viewer)
+        if (stamped===null?!files[path]:files[path]&&hash(stamped)===hash(files[path])) continue
+        changes.push({path,local:stamped})
       }
       const token=hash({repo:input.repo,id,branch,head,changes,prior:cache.prior})
       if (r.mode==='preview') return {ok:true,review:{token,changes,outgoing:[],pending:[],downloaded,github}}
@@ -282,7 +310,7 @@ module.exports = function githubCloud({resource,githubName,validate,plan}) {
         state.revision=sha
         state.lastCommit=sha.slice(0,12)
         state.lastCommitAt=Date.parse(commit.author.date)||Date.now()
-        state.history=[{id:state.lastCommit,sha,at:state.lastCommitAt,title:message,author:commit.author.name},...history].slice(0,12)
+        state.history=[{id:state.lastCommit,sha,at:state.lastCommitAt,title:message,author:viewer||commit.author.name},...history].slice(0,12)
       }
       cache.prior=next
       checked(yield {cache})

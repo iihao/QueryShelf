@@ -262,7 +262,7 @@ test('reviewed sync with two independent clones protects teammates, handles conf
  assert.deepEqual(plan.changes.map(c=>c.path),['rows/a.json'])
  assert.equal(fs.existsSync(path.join(repo,'rows/a.json')),false)
  assert.equal((await confirm(plan)).ok,true)
- assert.deepEqual(upstream('a'),row('a','select 1'))
+ assert.deepEqual(upstream('a'),{...row('a','select 1'),createdBy:'Test'})
  assert.equal(upstream('colleague').body,'select 7')
  assert.deepEqual((await preview({selection:[],remove:['colleague']})).changes,[])
  peer('a','select 3')

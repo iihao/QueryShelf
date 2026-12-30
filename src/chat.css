@@ -1,93 +1,305 @@
-/* Chat light. Shared palette for the library, editors and document previews. */
-:root{
-  --surface:#fff; --sidebar:#f9f9f9; --preview:var(--surface);
-  --soft:#f5f5f5; --selected:#ebebeb; --divider:#d5d5d5;
-  --secondary:#333; --muted:#666; --action:#0d0d0d; --ring:#888;
-  --selection:#99999945; --shadow:#00000013; --overlay:#0004; --scrim:#0002;
-  --syntax-keyword:#91354b; --syntax-name:#334c72; --syntax-string:#285991; --syntax-number:#405374;
-  --radius-panel:14px; --radius-pill:24px; --radius-dialog:20px;
+/* AI workspace. The panes share a header and a fixed action row. */
+main.aiMode header,main:not(.aiHasBack) #studioBack,
+#studio[data-view="history"] .workspace,#studio[data-view="write"] #chatView {display:none}
+.aiBusy aside{opacity:.72}
+#studio {
+  --pane-gap:clamp(12px,1.8vw,24px);
+  display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;
+  background:var(--surface);font-size:var(--text-md);
 }
-body{--ink:#171717;--line:#e8e8e8;--brass:var(--secondary);background:var(--surface);accent-color:var(--ink)}
-::selection,.codeEdit textarea::selection{background:var(--selection)}
-button:focus-visible,select:focus-visible,textarea:focus,.codeEdit textarea:focus{outline-color:var(--ring)}
-button:hover,.tags button:hover{background:var(--selected)}
-small,h5,p,select,.heading button,.tools button,.meta p,.card .listTags,.meta svg{color:var(--muted)}
-aside,.chatSide{background:var(--sidebar)}
-aside{padding-inline:10px;border-right:0}
-aside strong{height:65px;font-size:17px;letter-spacing:-.4px;gap:7px}
-.brandMark{width:39px}
-.nav,#folder,.nav.aiLaunch,.nav.on,.nav.on:hover{color:var(--ink);font-size:14px;font-weight:400;box-shadow:none;border:0;border-radius:10px}
-.nav svg,#folder svg,.nav.aiLaunch svg,.nav.on svg{color:inherit;stroke-width:1.65;width:18px;height:18px}
-.nav.aiLaunch{background:transparent;font-weight:550}
-.nav:hover,#folder:hover,.nav.aiLaunch:hover,.nav.on,.nav.on:hover{background:var(--selected)}
-.nav.on small{color:var(--muted)}
-#showChats:after,#modelSettings:before{border-color:var(--line)}
-h5{font-size:12px;letter-spacing:0;font-weight:500}
-header{height:65px;padding-inline:18px}
-header label,header label:focus-within{border-radius:var(--radius-pill);background:var(--soft);border:1px solid transparent;color:var(--secondary);padding-inline:15px;height:39px}
-header label:focus-within{background:var(--surface);border-color:var(--divider);box-shadow:0 1px 6px var(--shadow)}
-header kbd{background:none;border:0;color:var(--muted)}
-.primary,.heading button.primary{background:var(--action);color:var(--surface);border-radius:var(--radius-pill);box-shadow:none}
-.primary:hover{background:var(--secondary)}
-.primary small,.focus svg,.focus small,#studio .heading em{color:var(--surface)}
-article{background:var(--surface);padding-inline:9px}
-article h4{font-weight:550}
-.card{border:0;border-radius:12px}
-.card span{font-weight:500}
-.card:hover{background:var(--soft)}
-.card.current,.card.current:hover{background:var(--selected);box-shadow:none;border:0}
-.SQL,.JSON,.HTML,.MD,.DDL{background:var(--soft);color:var(--secondary);letter-spacing:.3px}
-.tools div,.tags button,.explore .heading .jump,#clearEdge,#studio .heading #chatHistory,#studio .heading #newChat,#roundInfo,.docPreview pre,.docPreview :not(pre)>code{background:var(--soft);color:var(--secondary)}
-.tags button,.tools div,.tools div button,.tools div span{border-radius:var(--radius-dialog)}
-pre,.docPreview,.codeEdit .hlLayer,.writing textarea,#chatDetail pre{background:var(--preview);border-color:var(--line);border-radius:var(--radius-panel)}
-.hljs-comment,.checkOk{color:var(--muted)}
-.hljs-keyword,.hljs-tag,.hljs-literal{color:var(--syntax-keyword)}
-.hljs-number,.hljs-built_in,.hljs-type{color:var(--syntax-number)}
-.graph{background:radial-gradient(var(--divider) .7px,transparent .8px) 0 0/14px 14px,var(--sidebar)}
-.node{border-color:var(--line)}
-dialog{border-radius:var(--radius-dialog);box-shadow:0 12px 56px var(--scrim)}
-dialog::backdrop{background:var(--overlay)}
-.workspace #request{border-radius:var(--radius-dialog);border:1px solid var(--line);box-shadow:0 2px 8px var(--shadow);background:var(--surface);padding:15px}
-.workspace #request:focus{outline:none;border-color:var(--ring)}
+#studio button{gap:6px}
+#studio button svg,#studio .reviewHead svg{width:15px;height:15px}
+.studioBar,.studioTools,.studioActions,.studioTabs,.contextStats,.editorStatus,.reviewHead,.progressHead,.chatCountRow {
+  display:flex;align-items:center;gap:var(--space-2);min-width:0;flex:none;
+}
+.studioBar {
+  height:var(--toolbar-height);padding:0 var(--pane-gap);gap:var(--space-3);
+  border-bottom:1px solid var(--line);
+}
+.studioBar h2{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-title);flex:none;margin:0 8px 0 0}
+.studioBar h2 svg{color:var(--green);width:20px;height:20px}
+.studioTabs{padding:3px;gap:2px;border-radius:var(--radius-md);background:var(--soft)}
+.studioTabs button{font-size:var(--text-sm);padding:0 12px;height:var(--control-sm);border-radius:var(--radius-sm);color:var(--muted)}
+#studio[data-view="write"] #writeTab,#studio[data-view="history"] #chatHistory,#refPicker .studioTabs [aria-pressed=true]{
+  background:var(--surface);color:var(--green);box-shadow:var(--shadow-sm);font-weight:600;
+}
+#newChat{margin-left:auto}
+#newChat,#setup{color:var(--secondary);height:var(--control-md);font-size:var(--text-sm)}
+#setup{max-width:min(26%,260px);border:1px solid var(--line);padding-inline:10px}
+#modelTag,#roundInfo,#state,.chatSide .card span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace,#chatView{display:grid;flex:1;min-height:0;grid-template-columns:clamp(284px,38%,460px) minmax(0,1fr)}
+.context,.writing,.chatSide,#chatDetail{
+  display:flex;flex-direction:column;min-height:0;min-width:0;
+  padding:var(--space-4) var(--pane-gap);overflow:auto;
+}
+.context,.chatSide{border-right:1px solid var(--line);background:var(--sidebar)}
+.studioTools{min-height:var(--control-sm);margin-bottom:10px}
+.toolTitle{font-size:var(--text-lg);font-weight:600;margin:0 auto 0 0}
+.studioTools button,.reviewHead button{height:var(--control-sm);padding:0 6px;color:var(--muted);font-size:var(--text-sm)}
+.studioTools button:enabled:hover,.reviewHead button:enabled:hover{background:var(--mint);color:var(--green)}
+#dialect{max-width:50%;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);color:var(--secondary);height:var(--control-sm);padding:0 6px;font-size:var(--text-sm)}
+#roundInfo{display:block;text-align:left;flex:none;margin-bottom:8px;color:var(--green);background:var(--mint);font-size:var(--text-sm)}
+#request,#refSearch,#chatQuery,.sqlEditor{
+  background:var(--surface);border:1px solid var(--divider);border-radius:var(--radius-md);width:100%;
+}
+#request{
+  flex:0 1 auto;min-height:118px;height:clamp(160px,31vh,360px);resize:vertical;
+  padding:var(--space-3);font:var(--text-lg)/1.65 var(--font-sans);overscroll-behavior:contain;
+}
+#request:focus,#refSearch:focus,#chatQuery:focus,.sqlEditor:focus-within{
+  outline:none;border-color:var(--ring);box-shadow:var(--focus-shadow);
+}
+#studio ::placeholder{color:var(--muted);opacity:.85}
+.toggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:var(--text-sm);color:var(--secondary);white-space:nowrap}
+.toggle input{
+  appearance:none;flex:none;position:relative;width:26px;height:16px;margin:0;
+  background:var(--divider);border-radius:var(--radius-pill);cursor:inherit;
+}
+.toggle input::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;background:var(--surface);border-radius:50%;box-shadow:var(--shadow-sm);transition:transform var(--duration)}
+.toggle input:checked{background:var(--green)}
+.toggle input:checked::after{transform:translateX(10px)}
+.toggle input:focus-visible{outline-offset:2px}
+.toggle:has(:disabled){opacity:.55;cursor:default}
 
-.docPreview blockquote,.docPreview th{background:var(--soft)}
-.docPreview blockquote{border-left-color:var(--divider);color:var(--secondary)}
-.docPreview :is(th,td,hr,pre){border-color:var(--line)}
-.docPreview .mdImage{border-color:var(--divider)}
+/* Local evidence */
+.contextHead{margin:var(--space-5) 0 6px}
+#addRef{color:var(--green);border:1px solid var(--divider);background:var(--surface);padding-inline:8px}
+.contextStats{justify-content:space-between;flex-wrap:wrap;gap:2px 6px;line-height:1.55;padding-bottom:8px}
+.contextStats small,.editorStatus,#state{font-size:var(--text-xs);font-variant-numeric:tabular-nums}
+#match{color:var(--green);white-space:nowrap}
+#references{flex:1;min-height:68px;overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--line)}
+#references:has(.refEmpty){display:grid;place-items:center}
+.refEmpty{text-align:center;max-width:235px;padding:12px 4px;color:var(--muted);font-size:var(--text-sm);line-height:1.65}
+.refEmpty strong{display:block;font-weight:550;color:var(--secondary);margin-bottom:4px}
+.refEmpty svg{display:block;margin:0 auto 10px;color:var(--green);width:24px;height:24px;stroke-width:1.5}
+#references h5,.refMore>summary{margin:12px 0 4px;font-size:var(--text-xs);letter-spacing:0;color:var(--muted);font-weight:550}
+#references h5 small,.refMore>summary small{margin-left:4px;font-size:inherit}
+#references .refFocus h5,#references .refDatasets h5{color:var(--green)}
+.reference{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:2px 6px;
+  padding:8px 6px;border-bottom:1px solid var(--line);
+}
+.reference.isPinned{background:var(--mint);border-radius:var(--radius-md);border-color:transparent;margin-bottom:4px}
+.reference.isExcluded .refName{color:var(--muted);text-decoration:line-through}
+.reference summary{list-style:none;display:flex;align-items:center;gap:6px;min-width:0;min-height:26px}
+.reference summary::-webkit-details-marker{display:none}
+.reference summary::before{content:"";width:5px;height:5px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);flex:none}
+.reference details[open] summary::before{transform:rotate(45deg)}
+.refName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--text-md);font-weight:550}
+.datasetRef .refName{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.reference summary small{font-size:var(--text-xs);color:var(--green);white-space:nowrap;flex:none}
+.refActions{display:flex;align-items:center}
+.refActions button{font-size:var(--text-xs);padding:0 5px;color:var(--secondary);height:26px}
+.refActions button:hover{background:var(--mint);color:var(--green)}
+.refActions [data-ref-act=exclude]:hover{color:var(--danger);background:var(--danger-soft)}
+.previewMatch,.reference pre{grid-column:1/-1}
+.previewMatch{margin-left:12px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:var(--text-xs);color:var(--muted);line-height:1.55}
+.reference pre,#activity pre{padding:10px;min-height:0;margin-top:4px;font:var(--text-sm)/1.6 var(--font-mono);overflow-wrap:anywhere;white-space:pre-wrap;border-radius:var(--radius-sm)}
+#notice,#answer{flex:none;line-height:1.55;font-size:var(--text-xs);margin:10px 0 0;color:var(--muted);overflow-wrap:anywhere;max-height:66px;overflow:auto}
+#notice.needsReview{color:var(--warning)}
+#answer:empty{display:none}
+.studioActions{margin-top:var(--space-3);gap:var(--space-2)}
+.studioActions button{height:var(--control-lg);padding:0 var(--space-3);color:var(--secondary)}
+.studioActions .primary{background:var(--green);color:var(--surface);margin-left:auto}
+#generate{flex:1;max-width:68%}
+#generate kbd{font:var(--text-xs) var(--font-sans);opacity:.85;margin-left:4px}
+#generate.stopButton,#generate.stopButton:hover{color:var(--danger);background:var(--danger-soft);border:1px solid currentColor}
+#generate.stopButton kbd,#generate.stopButton svg{display:none}
+#generate.stopButton::before{content:"";width:10px;height:10px;background:currentColor;border-radius:2px}
+#saveRecovery{display:flex;flex:none;gap:var(--space-2);color:var(--danger);font-size:var(--text-sm)}
+#saveRecovery button{padding:6px}
+#retryDraft{font-weight:600}
 
-/* In-panel history view: one modal, two views (write / history) */
-.studioTabs{display:flex;align-items:center;gap:2px;background:var(--soft);padding:3px;border-radius:var(--radius-pill)}
-.studioTabs .studioTab{padding:5px 12px;border-radius:var(--radius-pill);font-size:12px;white-space:nowrap}
-#studio .studioTabs #chatHistory,#studio .studioTabs #writeTab{background:transparent;color:var(--muted);box-shadow:none}
-#studio .studioTabs #chatHistory:hover,#studio .studioTabs #writeTab:hover{background:transparent;color:var(--ink)}
-#studio:not([data-view="history"]) .studioTabs #writeTab,#studio[data-view="history"] .studioTabs #chatHistory{background:var(--surface);color:var(--ink);box-shadow:0 1px 4px var(--shadow)}
-#studio:not([data-view="history"]) #chatView{display:none}
-#studio[data-view="history"] .workspace{display:none}
-#studio[data-view="history"] #newChat,#studio[data-view="history"] #setup{display:none}
-#chatView{flex:1;min-height:0;overflow:hidden;background:var(--surface)}
-.chatCountRow{display:flex;align-items:baseline;justify-content:space-between;flex:none;margin:0 2px 8px;font-size:12px;color:var(--muted)}
-#chatCount{font-size:12px;color:var(--muted)}
+/* Draft editor. The text layer and editable layer share identical metrics. */
+.sqlEditor{flex:1;display:flex;flex-direction:column;min-height:100px;min-width:0;overflow:hidden}
+.sqlCanvas{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr);min-height:0;flex:1}
+#sqlLines,#sqlPaint,#sql,#liveSQL{
+  grid-row:1;grid-column:2;font:var(--text-md)/22px var(--font-mono);font-variant-ligatures:none;
+  white-space:pre;tab-size:2;overflow:auto;overflow-wrap:normal;
+  margin:0;padding:14px 12px;width:100%;height:100%;min-width:0;min-height:0;
+  border:0;border-radius:0;outline:none;background:transparent;color:var(--ink);
+}
+#sqlLines,#sqlPaint{overflow:hidden;pointer-events:none;user-select:none}
+#sqlLines{grid-column:1;width:auto;min-width:38px;text-align:right;background:var(--sidebar);color:var(--muted);font-size:var(--text-xs);border-right:1px solid var(--line)}
+#sqlPaint{display:none}
+.sqlCanvas:has(#sql:not([hidden]).painted) #sqlPaint{display:block}
+#sql.painted{color:transparent;caret-color:var(--ink);position:relative}
+#sql.painted::selection{color:transparent}
+#liveSQL{grid-column:1/-1;background:var(--surface);position:relative;white-space:pre-wrap;overflow-wrap:anywhere}
+.sqlEditor:has(#sql[hidden]) .editorStatus{display:none}
+.editorStatus{justify-content:space-between;min-height:29px;padding:0 var(--space-3);border-top:1px solid var(--line);background:var(--sidebar);color:var(--muted)}
+#editorDialect{font-weight:550}
+#studio:is([data-expanded=sql],[data-expanded=request]) .workspace{grid-template-columns:minmax(0,1fr)}
+#studio[data-expanded=sql] .context,#studio[data-expanded=request] :is(.writing,.contextHead,#references){display:none}
+#studio[data-expanded=request] .context{border-right:0}
+#studio[data-expanded=request] #request{flex:1;resize:none;font-family:var(--font-mono)}
+#studio[data-expanded=request] .contextStats{padding:var(--space-3) 0 0;justify-content:flex-start;gap:var(--space-3)}
+#studio[data-expanded=request] #generate{max-width:220px}
+:is(#expandSQL,#expandRequest)[aria-pressed=false] svg:nth-of-type(2),
+:is(#expandSQL,#expandRequest)[aria-pressed=true] svg:first-of-type{display:none}
+:is(#expandSQL,#expandRequest)[aria-pressed=true]{color:var(--green);background:var(--mint)}
+#sqlReview,#progress{flex:none;padding:10px 12px;border-radius:var(--radius-md);overflow:auto}
+#sqlReview{max-height:27%;margin-top:10px;background:var(--warning-soft);color:var(--warning)}
+.reviewHead{gap:6px}
+.reviewHead strong{font-size:var(--text-sm)}
+#fixIssues{height:24px;margin-left:auto;color:var(--green)}
+#sqlIssues{display:grid;gap:2px;font-size:var(--text-sm);line-height:1.55}
+#sqlIssues button,#sqlIssues>div{display:block;text-align:left;white-space:normal;color:var(--secondary);padding:2px 0;overflow-wrap:anywhere}
+#sqlIssues button:hover{text-decoration:underline;background:none}
+#sqlIssues .sourceDiff{display:flex;align-items:center;gap:var(--space-2)}
+#sqlIssues .sourceDiff button:first-child{flex:1;min-width:0;line-height:1.55;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:6px}
+#sqlIssues .sourceDiff code{white-space:normal;font:var(--text-sm)/1.55 var(--font-mono)}
+#sqlIssues .sourceDiff mark{color:var(--danger);background:var(--danger-soft);font-weight:650}
+#sqlIssues .sourceDiff code:first-of-type mark{color:var(--green);background:var(--mint)}
+#sqlIssues [data-restore]{flex:none;padding:4px 7px;border:1px solid var(--divider);background:var(--surface);color:var(--green);font-size:var(--text-sm)}
+#progress[data-mode=review] .progressHead{color:var(--warning)}
+#progress{margin-bottom:10px;border:1px solid var(--line);max-height:38%;background:var(--sidebar);font-size:var(--text-sm);line-height:1.55;color:var(--secondary)}
+.progressHead{color:var(--green)}
+.activityDot{width:9px;height:9px;background:currentColor;border-radius:50%}
+#elapsed{margin-left:auto;font-variant-numeric:tabular-nums}
+#progress[data-mode=active] .activityDot{background:none;border:2px solid var(--divider);border-top-color:var(--green);animation:studioSpin .9s linear infinite}
+@keyframes studioSpin{to{transform:rotate(1turn)}}
+#stages{display:flex;gap:6px;margin:10px 0 6px}
+#stages span{flex:1;border-top:3px solid var(--line);padding-top:4px;color:var(--muted);font-size:var(--text-xs)}
+#stages :is(.passed,.currentStep){color:var(--green);border-color:var(--green)}
+#progress:not([data-mode=active]){display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;align-items:baseline;padding:8px 12px}
+#progress:not([data-mode=active]) :is(#stages,#latency,#phaseInfo){display:none}
+#progress:not([data-mode=active]):has(#processLog[open]){display:block}
+#progress:not([data-mode=active]):has(#processLog[open]) #phaseInfo{display:block}
+#progress:not([data-mode=active]) #processLog>summary{text-align:right}
+#progress[data-mode=failed],#progress[data-mode=failed] .progressHead,#latency{color:var(--warning)}
+#progress[data-mode=failed]{background:var(--warning-soft)}
+#processLog summary{color:var(--green);cursor:pointer}
+#activity{display:grid;grid-template-columns:76px minmax(0,1fr);gap:5px 8px;user-select:text;margin:10px 0 0}
+#activity dd{margin:0}
+#activity dd summary{color:var(--ink)}
+#phaseInfo,#processLog{overflow-wrap:anywhere}
 
-/* Reference table picker */
-.workspace h4 #addRef{margin-left:auto}
-.workspace h4 #toggleAll{margin-left:0}
-#refPicker{width:min(580px,88vw);max-height:84vh}
+/* History and reference picker */
+#chatView{grid-template-columns:clamp(224px,31%,360px) minmax(0,1fr)}
+#chatView[inert]{opacity:.5;cursor:progress}
+.chatCountRow{justify-content:space-between;font-weight:600}
+#refSearch,#chatQuery{flex:none;padding:0 var(--space-3);height:var(--control-md);margin:12px 0}
+#chatRows,#turns{overflow:auto}
+#chatRows .card{padding:var(--space-3);border-radius:var(--radius-md)}
+#chatRows .current{color:var(--green);background:var(--mint)}
+#chatRows span{margin-top:0}
+#chatRows small{font-size:var(--text-xs)}
+#chatDetail h4{display:block;margin:0 0 10px;font-size:var(--text-lg);flex:none}
+#turns{display:flex;gap:4px;flex:none;padding-bottom:10px}
+#turns button{background:var(--soft);font-size:var(--text-sm);height:var(--control-sm);color:var(--secondary)}
+#turns .activeTurn{background:var(--mint);color:var(--green)}
+#turns .hitTurn{box-shadow:inset 0 -2px var(--ring)}
+#chatView mark{background:var(--mark);color:inherit}
+#chatDetail > small{overflow-wrap:anywhere}
+.turnHead{display:flex;align-items:center;gap:var(--space-1);flex:none;min-height:var(--control-sm);margin:var(--space-2) 0 var(--space-1)}
+.turnHead strong{font-weight:600;margin-right:auto;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.turnHead button{padding:0 6px;height:var(--control-sm);font-size:var(--text-sm);color:var(--green)}
+.turnHead button:enabled:hover{background:var(--mint)}
+.turnWarning{color:var(--warning)}
+#promptText,#chatDetail pre{
+  margin:0;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:2;user-select:text;
+  padding:var(--space-3);border-radius:var(--radius-md);overflow:auto;overscroll-behavior:contain;
+}
+#promptText{flex:none;background:var(--sidebar);line-height:1.7;color:var(--ink)}
+#chatDetail:has(pre) #promptText{max-height:32%}
+#chatDetail:not(:has(pre)) #promptText,#chatDetail:has(#expandPrompt[aria-expanded=true]) #promptText{max-height:none;flex:1;min-height:80px}
+#chatDetail:has(#expandPrompt[aria-expanded=true]) #promptText ~ :is(.turnHead,pre){display:none}
+#chatDetail pre{font:var(--text-md)/1.7 var(--font-mono);min-height:84px}
+#chatDetail footer{flex:none;margin-top:var(--space-3)}
+#refPicker{width:min(580px,90vw);height:min(610px,86vh)}
 #refPicker[open]{display:flex;flex-direction:column}
-#refPicker .heading h2{font-size:17px;margin-right:auto}
+#refPicker .heading h2{font-size:var(--text-title)}
+#refPicker .studioTabs{align-self:flex-start;margin-top:var(--space-3);gap:var(--space-1)}
 #refCount{margin-right:8px}
-#refSearch{width:100%;margin:12px 0 8px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--soft);color:var(--ink);font-size:13px}
-#refList{overflow:auto;max-height:48vh;min-height:140px;border:1px solid var(--line);border-radius:10px;padding:4px}
-.refItem{display:flex;align-items:center;gap:10px;flex:none;max-width:none;min-width:0;height:auto;padding:9px 8px;margin:0;background:none;border-radius:8px;color:var(--ink);font-size:13px;cursor:pointer}
+#refList{flex:1;overflow:auto;min-height:110px;border:1px solid var(--line);border-radius:var(--radius-md);padding:4px}
+.refItem{display:flex;align-items:center;gap:10px;padding:9px 8px;border-radius:var(--radius-sm);font-size:var(--text-md);cursor:pointer}
 .refItem:hover{background:var(--soft)}
-.refItem input{flex:none;margin:0;accent-color:var(--ink)}
+.refItem:has(:checked){background:var(--mint)}
+.refItem input{flex:none;margin:0}
 .refItem>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
-.refItem>span small{display:inline;margin-left:8px;color:var(--muted);font-weight:400}
-.refItem>small{flex:none;color:var(--muted);font-size:12px}
-.refItem.auto{opacity:.65}
-#cacheStatus{flex:none;font-size:11px;color:var(--muted);padding-bottom:6px}
-#references{min-height:90px}
-.context{overflow-y:auto}
-.context h4:has(#match){flex:none;gap:4px;font-size:13px}
-#match{white-space:nowrap}
-#references .previewMatch{color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-@media(max-width:980px){.workspace .context{padding-inline:12px}.workspace h4 #toggleAll,.workspace h4 #addRef{font-size:11px;padding:3px}}
+.refItem>span small{margin-left:8px}
+.refItem>small{flex:none}
+.refPickerHint,.refMoreHint,#refList p{font-size:var(--text-sm);line-height:1.6;color:var(--muted);margin:6px 0 0}
+@media(max-width:1020px){
+  #studio{--pane-gap:12px}
+  .studioBar{gap:6px}
+  .studioBar h2{margin-right:0}
+  .studioTabs button{padding-inline:8px}
+  .studioActions button{padding-inline:8px}
+  #generate kbd{display:none}
+  #setup{max-width:22%}
+}
+@media(max-height:660px){
+  .context,.writing{padding-block:10px}
+  .studioTools{margin-bottom:6px}
+  .contextHead{margin-top:10px}
+  .studioActions{margin-top:8px}
+  #progress{max-height:32%}
+  #sqlReview{max-height:23%}
+}
+
+/* Task design and SQL share one editable draft. Keep a paste target even
+   when the first turn has no SQL yet. */
+.planSwitch,.planTitle,.sourceTop,.joinEntry,#planFooter{display:flex;align-items:center;gap:var(--space-2)}
+.planSwitch{margin-right:auto;padding:3px;gap:2px;background:var(--soft);border-radius:var(--radius-md)}
+.planSwitch button{padding:0 10px;border-radius:var(--radius-sm);font-weight:550}
+.planSwitch button[aria-pressed=true]{background:var(--surface);box-shadow:var(--shadow-sm);color:var(--green)}
+#sqlPane[data-pane=sql] :is(#taskBoard,#planFooter),
+#sqlPane[data-pane=plan] :is(#progress,#sqlReview,.studioActions,.editorStatus,#expandSQL),
+#sqlPane[data-pane=plan][data-empty=false] .sqlEditor{display:none}
+#sqlPane[data-pane=plan] .sqlEditor{flex:none;min-height:0;height:48px}
+#sqlPane[data-pane=plan] #sqlLines{display:none}
+#sqlPane[data-pane=plan] #sql{grid-column:1/-1;padding:12px}
+#taskBoard{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
+.planTitle{min-height:var(--control-sm);margin:var(--space-4) 0 6px}
+.planTitle:first-child{margin-top:0}
+.planTitle h3{font-size:var(--text-lg);font-weight:600;margin:0}
+.planTitle button{margin-left:auto}
+#taskBoard button,#planFooter button{color:var(--green);font-size:var(--text-sm);padding:4px 6px;min-height:var(--control-sm)}
+#taskBoard button:enabled:hover,#planFooter button:enabled:hover{background:var(--mint)}
+.criteria,.relationSide{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:var(--space-2)}
+.criteria label,.relationSide label{display:grid;gap:6px;min-width:0;color:var(--muted);font-size:var(--text-sm)}
+.criteria{background:var(--sidebar);padding:var(--space-3);border-radius:var(--radius-md)}
+.criteria :is(input,select),.relationSide select,#columnQuery{
+ width:100%;min-width:0;height:var(--control-md);border:1px solid var(--divider);padding-inline:8px;
+ border-radius:var(--radius-sm);background:var(--surface);color:var(--ink);font-size:var(--text-md)
+}
+#grain:focus,#columnQuery:focus{border-color:var(--ring);box-shadow:var(--focus-shadow)}
+#grain:placeholder-shown[data-inferred=true]::placeholder{color:var(--ink);opacity:1}
+.planEmpty{padding:var(--space-5) var(--space-3);text-align:center;border:1px dashed var(--divider);border-radius:var(--radius-md)}
+.planEmpty p{margin:6px auto 12px;max-width:330px;line-height:1.65;font-size:var(--text-sm)}
+#taskBoard .planEmpty button{display:inline-flex;border:1px solid var(--divider);margin:0 4px;padding:6px 10px}
+.planSource,.joinEntry{padding:var(--space-2) 0;border-bottom:1px solid var(--line)}
+.sourceTop{gap:4px}
+.sourceTop strong{flex:1;font-size:var(--text-md);font-weight:550;user-select:text}
+.sourceTop small{flex:none;background:var(--mint);color:var(--green);padding:2px 6px;border-radius:var(--radius-sm)}
+.sourceTop strong,.sourceChoice,.sourceMeta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#taskBoard :is([data-task=remove],[data-unlink]){color:var(--muted)}
+.sourceMeta,.sourceChoice,.joinEntry,#taskWarnings{font-size:var(--text-sm);line-height:1.65;user-select:text}
+.sourceMeta{color:var(--muted)}
+.sourceChoice{color:var(--green)}
+#relations{margin-top:var(--space-4)}
+.joinEntry{color:var(--secondary);justify-content:space-between;overflow-wrap:anywhere}
+#taskWarnings:not(:empty){padding:8px 10px;color:var(--warning);background:var(--warning-soft);border-radius:var(--radius-md);margin:12px 0;overflow-wrap:anywhere}
+#planFooter{flex:none;justify-content:space-between;border-top:1px solid var(--line);margin-top:10px;padding:8px 0}
+.taskDialog{width:min(640px,90vw);max-height:84vh}
+.taskDialog[open]{display:flex;flex-direction:column}
+.taskDialog h3{margin:0 0 12px;font-size:var(--text-title);overflow-wrap:anywhere}
+.taskDialog p{margin:0 0 var(--space-3);font-size:var(--text-md)}
+.taskDialog footer{margin-top:16px;flex:none}
+.taskDialog footer small{margin-right:auto}
+#columnQuery{flex:none}
+#columnList{overflow:auto;margin-top:10px;min-height:80px}
+#columnList label{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:center;padding:9px 6px;cursor:pointer;overflow-wrap:anywhere}
+#columnList label:hover{background:var(--soft)}
+#columnList label:has(:checked){background:var(--mint)}
+#columnList span{font:var(--text-md)/1.5 var(--font-mono)}
+.relationSide{grid-template-columns:1fr 1fr;margin:8px 0}
+#requestPreview{width:min(760px,90vw);height:min(740px,86vh)}
+#inputText{font:var(--text-md)/1.65 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:1040px){
+ .criteria{padding:8px;grid-template-columns:1.15fr 1fr 1fr}
+ .criteria :is(input,select){padding-inline:4px;font-size:var(--text-sm)}
+ .planSwitch button{padding-inline:6px}
+}

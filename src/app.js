@@ -9,18 +9,22 @@ import {inputForPaste,markdownTables} from './mdtables.js'
 import {standards} from './standards.js'
 import {enumEditor} from './enums.js'
 import {studio} from './studio.js'
+import {isDataset} from './retrieve.js'
+import {selectedSources,updateSelection} from './sourceSelection.js'
 import {createTeam} from './team.js'
 import {trashPage as trashPageHTML,systemTrash} from './trash.js'
+import {creatorLabel} from './teamCore.js'
 import {analyze,catalog,dictionaryEntry,planSQLSplit,sqlStatementCount,lineageDirective} from './catalog.js'
 import {explorer,exportContext,tablesPage} from './views.js'
 const library='全部片段',aiPage='AI 写 SQL',trashPage='回收站',modes=['数据血缘','数据字典'],sections=[...modes,'数据表','标准口径','共享码表','回收站']
 const teamPage='团队同步'
 sections.push(teamPage)
-let map=new Map(),edge='',lineage={},tableState={},explorerState={},tableIndexes=new Map(),dictionaryCount=0
+let map=new Map(),catalogRows=[],edge='',lineage={},tableState={},explorerState={},tableIndexes=new Map(),dictionaryCount=0
 let panel='links',deleteTarget=null
 const trail=[]
 function refresh(){
- map=catalog(team.mergedRows(rows),team.mergedLineage(lineage))
+ catalogRows=team.mergedRows(rows)
+ map=catalog(catalogRows,team.mergedLineage(lineage))
  const counts=new Map([...map.values()].map(e=>[e.name,new Set([...e.docs,...e.sql]).size]))
  tabs=[...counts.keys()].sort((a,b)=>counts.get(b)-counts.get(a))
  tableIndexes=new Map(tabs.map((name,i)=>[name.toLowerCase(),i]))
@@ -30,6 +34,7 @@ function refresh(){
 }
 function remember(){
  trail.push({mode:filter,table,edge,id,original,q:$('#search').value,
+  columns:filter==='数据字典'?{field:explorerState.field,fieldQuery:explorerState.fieldQuery,allFields:explorerState.allFields}:null,
   aiView:filter===aiPage?ai.view():null,
   graph:filter==='数据血缘'?diagram.snapshot():null,
   view:filter===library?shelf.snapshot():null,
@@ -37,6 +42,7 @@ function remember(){
  if(trail.length>30)trail.shift()
 }
 function goBack(){
+ if(document.body.classList.contains('aiBusy'))return
  const prev=trail.pop()
  if(!prev)return
  if(prev.aiView){filter=aiPage;$('#studio').dataset.view=prev.aiView;$('#search').value=prev.q;render();return}
@@ -45,6 +51,7 @@ function goBack(){
  if(prev.view)shelf.restore(prev.view)
  $('#search').value=prev.q
  explorerState.reveal=true
+ explorerState.restore=prev.columns
  render()
  if($('.explore'))$('.explore').scrollTop=prev.top
  if($('article.objects'))$('article.objects').scrollTop=prev.tree
@@ -59,7 +66,21 @@ function showAI(view='write',push=false){
  render()
 }
 function leaveAI(){if(trail.length)goBack();else navigate(library)}
-function navigate(mode,name='',push=false,q='',queryId=''){
+function addDatasets(selected){
+ if(!selected.length)return toast('请选择含查询的 SQL 数据集')
+ // A shared row may shadow the local version in the model's catalog.
+ // Never pass a reference to a different query than the user selected.
+ const available=new Map(catalogRows.map(row=>[row.id||row.name,row]))
+ const datasets=[]
+ for(const item of selected){
+  const key=item.id||item.name,source=available.get(key)
+  if(!source||(source.raw||source.body)!==(item.raw||item.body))
+   return toast('「'+item.name+'」在当前资料库中的版本不同，请先核对团队同步')
+  datasets.push(key)
+ }
+ return ai.addSources({datasets})
+}
+function navigate(mode,name='',push=false,q='',queryId='',field){
  if(push)remember();else trail.length=0
  filter=sections.includes(mode)?mode:library
  table=name;edge='';id='';original=false
@@ -69,6 +90,7 @@ function navigate(mode,name='',push=false,q='',queryId=''){
  if(filter==='数据表')tableState={}
  if(filter==='数据血缘')diagram.reset(queryId,!!push&&document.body.classList.contains('fullLineage'))
  if(modes.includes(filter))explorerState.reveal=true
+ explorerState.restore=field==null?null:{field:Number(field)}
  render()
  $('article .current')?.scrollIntoView({block:'nearest'})
  if(!push&&$('.tablesPage'))$('.tablesPage').scrollTop=0
@@ -87,6 +109,7 @@ const desktop=window.queryShelf
 const send=(op,args={})=>desktop?desktop.send({op,...args}):window.webkit.messageHandlers.host.postMessage({op,...args})
 const shortcut=desktop?'Ctrl+':'⌘ '
 if(desktop){
+ $('#generateKey').textContent='Ctrl ↵'
  $('header kbd').textContent=shortcut+'F'
  $('#paste small').textContent=shortcut+'V'
  $('label[for="remember"]').textContent='使用 Windows 加密保存'
@@ -178,6 +201,7 @@ async function pump(){
    const base=String(meta.name||'').replace(/\.[^.]+$/,'').trim()
    if(base)row.name=base.slice(0,60)
   }
+  if(!row.createdBy){const creator=team.currentCreator();if(creator)row.createdBy=creator}
   const found=rows.find(r=>r.kind===row.kind&&(r.key===row.key||r.body===text||r.raw===text))
   if(found){
    const batch=inFlight.batch;inFlight=null;pending=false
@@ -406,20 +430,26 @@ function render(reveal=false){
   $('section').innerHTML=notes.page(id,q);icons();return
  }
  if(filter==='数据表'){
-  $('#search').placeholder='搜索表名、中文名或字段'
+  $('#search').placeholder='搜索表、字段、注释或码值'
   const offset=$('.tablesPage')?.scrollTop||0
   $('section').innerHTML=tablesPage({map,tabs,q,esc,icon,state:tableState})
   $('.tablesPage').scrollTop=offset
   icons();return
  }
  if(modes.includes(filter)){
+  if(filter==='数据字典')$('#search').placeholder='搜索表、字段、注释或码值'
   const scroll=$('article.objects')?.scrollTop||0
   const mergedRows=team.mergedRows(rows),mergedLineage=team.mergedLineage(lineage)
   const visualize=diagram.simple?null:params=>diagram.graph({...params,tabs,map,rows:mergedRows,lineage:mergedLineage,q})
-  $('section').innerHTML=explorer({map,tabs,mode:filter,table,q,edge,esc,icon,date,rows:mergedRows,state:explorerState,visualize})
+  let mount
+  $('section').innerHTML=explorer({map,tabs,mode:filter,table,q,edge,esc,icon,date,rows:mergedRows,state:explorerState,visualize,
+   onMount:fn=>{mount=fn}})
   if($('.lnPage')){table=diagram.name;diagram.mount()}
+  if(filter==='数据字典'&&$('.catalogDetail'))table=explorerState.current
   if($('article'))$('article').scrollTop=scroll
-  icons();return
+  icons()
+  mount?.($('.catalogDetail'))
+  return
  }
  visible=shelf.prepare()
  active=visible.find(r=>r.id===id)||visible[0]
@@ -449,10 +479,11 @@ function render(reveal=false){
  const publishBtn=team.configured()?'<button id="teamPublish" title="加入共享清单，预览后再发布">'+icon('upload')+'发布到团队</button>':''
  const actions='<button id="edit" title="编辑内容与文件名">'+icon('pencil')+'编辑</button>'+(r.kind==='SQL'?'<button id="aiModify" title="调用 AI 按需求修改此 SQL">'+icon('sparkles')+'AI 修改</button>':'')+splitButton(r)+publishBtn
  const more='<button id="show" title="打开所在文件夹">'+icon('folder-open')+'</button><button id="delete" title="移除">'+icon('trash-2')+'</button>'
- const info='<div class="fileInfo"><span title="'+esc(r.file)+'">'+esc(r.file)+'</span> · '+body.split('\n').length+' 行'+(r.group&&r.groupTotal>1?'<span title="'+esc(r.groupName||'')+'"> · 同组 '+r.groupIndex+'/'+r.groupTotal+'</span>':'')+'</div>'
+ const info='<div class="fileInfo"><span title="'+esc(r.file)+'">'+esc(r.file)+'</span> · '+body.split('\n').length+' 行'+(r.createdBy?'<span title="创建人"> · 创建人 '+esc(creatorLabel(r.createdBy))+'</span>':'')+(r.group&&r.groupTotal>1?'<span title="'+esc(r.groupName||'')+'"> · 同组 '+r.groupIndex+'/'+r.groupTotal+'</span>':'')+'</div>'
  const suggestions=tagSuggestions(r,map).map(({tag,count,name})=>'<button data-suggest="'+esc(tag)+'" title="'+esc('有 '+count+' 条关联片段使用此标签，关联表包括 '+name+'。点击后可确认。')+'">'+icon('tag')+esc(tag)+'</button>').join('')
  const fileTags=isDDL(r)?'':'<div class="fileTags"><button id="fileTags">'+icon('tag')+(r.tags?.length?'管理标签':'添加标签')+'</button>'+(r.tags||[]).map(t=>'<button data-filter="#'+esc(t)+'">#'+esc(t)+'</button>').join('')+(suggestions?'<small>同表建议</small>'+suggestions:'')+'</div>'
- const top='<div class="heading"><h2 title="'+esc(r.name)+'">'+esc(r.name)+'</h2>'+star+more+'</div>'+info+fileTags
+ const add=isDataset(r)?'<button id="addDataset" title="将此数据集加入当前 AI 会话，保留已有需求和 SQL">'+icon('plus')+'加入 AI</button>':''
+ const top='<div class="heading"><h2 title="'+esc(r.name)+'">'+esc(r.name)+'</h2>'+add+star+more+'</div>'+info+fileTags
  const toolbar='<div class="tools">'+switches+actions+'<button id="copy">'+icon('copy')+'复制</button></div>'
  $('section').innerHTML=list.html+(editingNow?editHTML:'<div class="detail">'+top+toolbar+view+related(r,syntax)+'</div>')
  $('.resultsScroll').scrollTop=list.scroll
@@ -471,7 +502,7 @@ function render(reveal=false){
  icons()
 }
 document.addEventListener('click',async e=>{
- const jump=e.target.closest('[data-issue]')
+ const jump=e.target.closest('section [data-issue]')
  if(jump){const el=document.querySelector('.sqlIssue[data-issue="'+jump.dataset.issue+'"]');if(el){el.scrollIntoView({block:'center',inline:'nearest'});el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash')}return}
  const link=e.target.closest('a[href]')
  if(link&&link.closest('.docPreview')){e.preventDefault();toast('预览模式不跳转链接：'+link.getAttribute('href'));return}
@@ -518,6 +549,15 @@ document.addEventListener('click',async e=>{
   if(team.bookIds().has(d.bindbook))return toast('团队码表绑定为只读，请在团队内容仓库维护')
   return notes.bind(null,null,d.bindbook)
  }
+ if(d.writetable!=null)return ai.useTable(tabs[d.writetable])
+ if(d.sourceAction!=null||d.addtable!=null){
+  const selection=filter==='数据表'?tableState.selection:explorerState.selection
+  if(d.sourceAction==='clear')return updateSelection($('section'),selection)
+  if(d.addtable!=null&&(filter!=='数据字典'||!selection?.picked.size||selection.table!==tabs[d.addtable]))
+   return ai.addSources({tables:[tabs[d.addtable]]})
+  if(selection?.picked.size)return ai.addSources(selectedSources(selection))
+  return
+ }
  if(d.importbook!=null)return notes.fromTable(map.get(tabs[d.importbook].toLowerCase()))
  if(d.enum!=null){
   const e=map.get(tabs[d.focus].toLowerCase())
@@ -532,7 +572,7 @@ document.addEventListener('click',async e=>{
  }
  if(d.explorerAction!=null){explorerState.act(d.explorerAction);render();return}
  if(d.tablePage!=null||d.tableReset!=null){
-  if(d.tableReset!=null){tableState={};$('#search').value=''}
+  if(d.tableReset!=null){tableState={selection:tableState.selection};$('#search').value=''}
   else tableState.page=Number(d.tablePage)
   $('.tablesPage').scrollTop=0;render();return
  }
@@ -542,7 +582,8 @@ document.addEventListener('click',async e=>{
    table=tabs[d.target];edge='';render()
    $('article .current')?.scrollIntoView({block:'nearest'});return
   }
-  return navigate(d.view,tabs[d.target],true,b.classList.contains('fieldHit')?$('#search').value:'')
+  const keepQuery=d.field!=null||filter==='数据血缘'&&d.view==='数据字典'&&tabs[d.target]===table
+  return navigate(d.view,tabs[d.target],true,keepQuery?$('#search').value:'','',d.field)
  }
  if(d.edge!=null){table=tabs[d.focus];edge=edge===tabs[d.edge]?'':tabs[d.edge];render();return}
  if(b.id==='clearEdge'){edge='';render();return}
@@ -564,7 +605,7 @@ document.addEventListener('click',async e=>{
   filter=library;table='';id=target.id;original=false;shelf.apply({kind:target.kind,ddl:isDDL(target)?'include':undefined})
   render(true);return
  }
- if(b.id==='back')return goBack()
+ if(b.id==='back'||b.id==='studioBack')return goBack()
  if(d.table!=null)return navigate('数据血缘',tabs[d.table],true)
  if(d.filter)return navigate(d.filter,'',!!b.closest('.fileTags'))
  if(d.row!=null){id=visible[d.row].id;original=false;render();return}
@@ -579,6 +620,7 @@ document.addEventListener('click',async e=>{
   return
  }
  if(d.shelf!=null){
+  if(d.shelf==='datasets')return addDatasets(shelf.selectedDatasets())
   const result=shelf.click(b,e.shiftKey,selected=>tagUI.openBatch(selected,rows))
   if(result==='filter'){id='';original=false;render()}
   if(result==='sidebar'){sidebar();icons()}
@@ -596,10 +638,11 @@ document.addEventListener('click',async e=>{
  case 'history':ai.history();break
  case 'fileTags':tagUI.open(active,rows);break
  case 'edit':startEdit();break
+ case 'addDataset':return addDatasets([active])
  case 'aiModify':{
   const text=original?active.raw:active.body
   if(!text.trim())break
-  if(!ai.modify(text,'来自归档：'+(active.name||'SQL')))toast('请等待当前生成结束')
+  if(!await ai.modify(text,'来自归档：'+(active.name||'SQL')))toast('请先完成生成或处理草稿保存问题')
   break
  }
  case 'splitSQL':openSplit(active);break
@@ -637,7 +680,8 @@ document.addEventListener('click',async e=>{
  case 'toggleLines':showLines=!showLines;render();break
  }
 })
-$('#search').oninput=async()=>{
+$('#search').oninput=async e=>{
+ if(e?.isComposing)return
  if(editing&&!await commitEdit())return
  edge='';id='';original=false
  if(filter===library)shelf.input()
@@ -646,8 +690,13 @@ $('#search').oninput=async()=>{
  if(modes.includes(filter)){table='';if($('article.objects'))$('article.objects').scrollTop=0}
  render()
 }
+$('#search').oncompositionend=()=>$('#search').oninput()
 document.addEventListener('change',async e=>{
- const {tableOption,order,teamFilter}=e.target.dataset
+ const {tableOption,order,teamFilter,sourcePick}=e.target.dataset
+ if(sourcePick!=null){
+  const state=filter==='数据表'?tableState:explorerState
+  return updateSelection($('section'),state.selection,e.target)
+ }
  if(teamFilter){
   team.filterBy(teamFilter,e.target.value)
   if($('.teamPickList'))$('.teamPickList').scrollTop=0
@@ -671,16 +720,32 @@ document.addEventListener('keydown',e=>{
   return
  }
  if(filter===aiPage){
-  if(command&&e.key==='f'){e.preventDefault();(ai.view()==='history'?$('#chatQuery'):$('#request')).focus();return}
+  if(command&&e.key==='f'){
+   e.preventDefault()
+   if(ai.view()==='history')$('#chatQuery').focus()
+   else{ai.collapse();$('#request').focus()}
+   return
+  }
   if(e.key==='Escape'){
    e.preventDefault()
    if(document.body.classList.contains('aiBusy'))return
    if(ai.view()==='history'){$('#writeTab').click();return}
+   if(ai.collapse())return
    if(trail.length)goBack();else navigate(library)
    return
   }
  }
  if(command&&e.key==='f'&&!$('dialog').open){e.preventDefault();$('#search').select();$('#search').focus()}
+ if(e.target===$('#search')&&e.key==='Enter'&&e.target.value.trim()){
+  if(filter==='数据表'){
+   e.preventDefault()
+   const first=$('.tableIndex tbody')
+   if(first)(first.querySelector('.fieldHit')||first.querySelector('.dictLink')||first.querySelector('.tableLink'))?.click()
+  }else if(filter==='数据字典'){
+   e.preventDefault()
+   $('.fieldSteps [data-field-step="'+(e.shiftKey?-1:1)+'"]')?.click()
+  }
+ }
  if(e.key==='Escape'){
   if(document.activeElement===$('#search')){
    if($('#search').value){e.preventDefault();$('#search').value='';$('#search').oninput()}
@@ -786,6 +851,7 @@ async function persist(){
  row.file=file;row.name=file===current.file?current.name:name
  row.modified=Date.now()
  if(current.teamSourceId)row.teamSourceId=current.teamSourceId
+ if(current.createdBy)row.createdBy=current.createdBy
  const {kind,data}=await new Promise(resolve=>{replyEdit=resolve;send('edit',{id:current.id,row})})
  if(kind==='editError')throw Error(data)
  rows[rows.indexOf(current)]=data
@@ -986,7 +1052,7 @@ function openTrashConfirm(action,id=''){
 const tagUI=tagEditor({$,send,esc,toast})
 const notes=enumEditor({$,send,refresh,render,toast,esc,team:()=>team.codebookData(),focusBook:bookID=>{if(filter==='共享码表'){id=bookID;$('#search').value=''}},library:()=>({map,rows:team.mergedRows(rows)})})
 const standardsUI=standards({$,send,esc,toast,teamRules:()=>team.rules(),teamWrite:team.write,teamConfigured:team.configured,useRule:id=>ai.useRule(id),focus:(key,clear)=>{if(clear)$('#search').value='';id=key;render()}})
-const ai=studio({$,send,esc,toast,library:()=>({map,rows:team.mergedRows(rows),rules:standardsUI.list()}),archive:text=>{queue.push([text,'SQL']);pump()},restored:r=>{rows.unshift(r);refresh();navigate('全部片段');select(r)},
+const ai=studio({$,send,esc,toast,highlight:text=>hl.highlight(text,{language:'sql'}).value,library:()=>({map,rows:catalogRows,rules:standardsUI.list()}),archive:text=>{queue.push([text,'SQL']);pump()},restored:r=>{rows.unshift(r);refresh();navigate('全部片段');select(r)},
  showPage:(view,push)=>showAI(view,push),leave:leaveAI,isPage:()=>filter===aiPage})
 team.bind()
 desktop?.onMessage((kind,data)=>window.receive(kind,structuredClone(data)))

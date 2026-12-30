@@ -1,5 +1,5 @@
 import {cloudDialog} from './teamCloud.js'
-import {normalizeTeamPayload,combineRows,combineRules,combineLineage,combineBooks} from './teamCore.js'
+import {normalizeTeamPayload,combineRows,combineRules,combineLineage,combineBooks,creatorLabel} from './teamCore.js'
 
 const dateFmt=new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
 const fmt=n=>{const x=Number(n);return Number.isFinite(x)&&x>0?dateFmt.format(new Date(x)):'—'}
@@ -59,7 +59,7 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
  }
  function matchesQuery(r,needle){
   if(!needle)return true
-  return [r.name,r.kind,r.id,r.file,...(r.tags||[])].some(s=>String(s||'').toLowerCase().includes(needle))
+  return [r.name,r.kind,r.id,r.file,r.createdBy,...(r.tags||[])].some(s=>String(s||'').toLowerCase().includes(needle))
  }
  const stateLabel={pending:'待共享',shared:'已共享',changed:'版本不同',remote:'仅团队'}
  function remoteInfo(remote){
@@ -79,7 +79,8 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
   return '<span class="teamCheck" aria-hidden="true">'+(state?icon(state==='mixed'?'minus':'check'):'')+'</span>'
  }
  function fileName(r){
-  return '<span class="entryTitle teamFileName"><b class="'+esc(r.kind)+'">'+esc(r.kind)+'</b><span>'+esc(r.name)+'</span></span><time>'+esc(fmt(r.modified||r.time))+'</time>'
+  const creator=r.createdBy?creatorLabel(r.createdBy):''
+  return '<span class="entryTitle teamFileName"><b class="'+esc(r.kind)+'">'+esc(r.kind)+'</b><span>'+esc(r.name)+'</span>'+(creator?'<small class="teamCreator" title="创建人">'+esc(creator)+'</small>':'')+'</span><time>'+esc(fmt(r.modified||r.time))+'</time>'
  }
  function pickRow({r,status}){
   const checked=selection.has(r.id),readOnly=status==='remote'
@@ -189,19 +190,22 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
   const currentPicked=selectable.filter(r=>browsePicks.has(r.id)).length
   const allCurrent=selectable.length>0&&currentPicked===selectable.length
   const pickedCount=[...browsePicks].filter(id=>payload.rows.some(r=>r.id===id)&&!alreadyLocal(id)).length
+  const duplicateCount=items.filter(r=>alreadyLocal(r.id)).length
   const toolbar='<div class="tableFilters teamFilters teamBrowseTools">'+
    '<button data-team="browse-all"'+(busy||!selectable.length?' disabled':'')+'>'+(allCurrent?'取消当前结果':'全选当前结果')+'</button>'+
    '<button data-team="browse-none"'+(busy||!pickedCount?' disabled':'')+'>清空选择</button>'+
    '<button class="primary" data-team="adopt-selected"'+(busy||!pickedCount?' disabled':'')+'>加入我的片段'+(pickedCount?'（'+pickedCount+'）':'')+'</button>'+
-   '<span class="teamSelection" role="status">已选 '+pickedCount+'</span></div>'
+   '<span class="teamSelection" role="status">已选 '+pickedCount+(duplicateCount?' · 已在本地 '+duplicateCount:'')+'</span></div>'
   const headCheck='<button data-team="browse-all" role="checkbox" aria-checked="'+(allCurrent?'true':currentPicked?'mixed':'false')+'" title="'+(allCurrent?'取消当前结果':'全选当前结果')+'" aria-label="'+(allCurrent?'取消当前结果':'全选当前结果')+'"'+(busy||!selectable.length?' disabled':'')+'>'+checkbox(allCurrent?'true':currentPicked?'mixed':false)+'</button>'
   const list=items.slice(0,limit).map(r=>{
    const picked=browsePicks.has(r.id)
-   const check=alreadyLocal(r.id)
+   const duplicate=alreadyLocal(r.id)
+   const check=duplicate
     ?'<span class="teamRowCheck" title="已在本地片段" aria-hidden="true"></span>'
     :'<button class="teamRowCheck" data-browsepick="'+esc(r.id)+'" role="checkbox" aria-checked="'+picked+'" title="'+(picked?'取消选择':'选择')+'"'+(busy?' disabled':'')+'>'+checkbox(picked)+'</button>'
-   return '<div class="teamRow'+(picked?' selected':'')+'">'+check+
-    '<button class="teamRowName" data-teamrow="'+esc(r.id)+'" title="'+esc(r.name)+'"><span class="entryTitle teamFileName"><b class="'+esc(r.kind)+'">'+esc(r.kind)+'</b><span>'+esc(r.name)+'</span></span></button>'+
+   const creator=r.createdBy?creatorLabel(r.createdBy):''
+   return '<div class="teamRow'+(picked?' selected':'')+(duplicate?' duplicate':'')+'">'+check+
+    '<button class="teamRowName" data-teamrow="'+esc(r.id)+'" title="'+esc(r.name)+'"><span class="entryTitle teamFileName"><b class="'+esc(r.kind)+'">'+esc(r.kind)+'</b><span>'+esc(r.name)+'</span>'+(duplicate?'<small class="teamDup" title="已在本地片段中，不会重复加入">已在本地</small>':'')+(creator?'<small class="teamCreator" title="创建人">'+esc(creator)+'</small>':'')+'</span></button>'+
     '<time>'+esc(fmt(r.modified||r.time))+'</time>'+
     '<button class="teamRowOpen" data-teamrow="'+esc(r.id)+'" title="查看 '+esc(r.name)+'" aria-label="查看 '+esc(r.name)+'">'+icon('chevron-right')+'</button></div>'
   }).join('')
@@ -464,13 +468,13 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
   return false
  }
  function personalCopy(row){
-  return {kind:row.kind,name:row.name,body:row.body,raw:typeof row.raw==='string'?row.raw:row.body,ddl:row.ddl===true,refs:[],tips:[],teamSourceId:row.id}
+  return {kind:row.kind,name:row.name,body:row.body,raw:typeof row.raw==='string'?row.raw:row.body,ddl:row.ddl===true,refs:[],tips:[],teamSourceId:row.id,...(row.createdBy?{createdBy:row.createdBy}:{})}
  }
  function viewRow(id){
   const row=payload.rows.find(r=>r.id===id);if(!row)return
   const dialog=$('#teamRowDialog');if(!dialog)return
   $('#teamRowTitle').textContent=row.name
-  $('#teamRowMeta').textContent=[row.kind,row.ddl?'DDL':'',row.team?'团队共享':''].filter(Boolean).join(' · ')
+  $('#teamRowMeta').textContent=[row.kind,row.ddl?'DDL':'',row.createdBy?'创建人 '+creatorLabel(row.createdBy):'',row.team?'团队共享':'',alreadyLocal(row.id)?'已在本地片段':''].filter(Boolean).join(' · ')
   $('#teamRowBody').classList.remove('compare')
   $('#teamRowBody').textContent=row.body
   const edit=$('#teamRowLineage')
@@ -583,5 +587,6 @@ export function createTeam({$,send,esc,toast,icon,onChange,editLineage,localRows
  }
  function hasRow(id){return payload.rows.some(r=>r.id===id)}
  function hasLineage(id){return Object.prototype.hasOwnProperty.call(payload.lineage,id)}
- return {page,receive,click,filterBy,write,bind,canClose,selectForReview,viewRow,configured,rows,rules,books,bindings,lineage,mergedRows,mergedRules,mergedLineage,mergedBooks,codebookData,count,bookIds,hasTeamField,hasRow,hasLineage}
+ function currentCreator(){return String(payload.state.viewer||payload.state.author||'').trim()}
+ return {page,receive,click,filterBy,write,bind,canClose,selectForReview,viewRow,configured,rows,rules,books,bindings,lineage,mergedRows,mergedRules,mergedLineage,mergedBooks,codebookData,count,bookIds,hasTeamField,hasRow,hasLineage,currentCreator}
 }

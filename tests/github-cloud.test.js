@@ -41,6 +41,7 @@ function fixture(t) {
    if (p.startsWith('/user/installations?'))return response({installations:[{id:1,permissions:{contents:'write'}}]})
    if (p.startsWith('/user/installations/1/repositories?'))return response({repositories:[repo,{...repo,id:10,private:false,visibility:'public'}]})
    if (p===base)return response(repo)
+   if (p.startsWith(base+'/commits?')&&p.includes('&path='))return response([{sha:sha(1),author:{login:'alice'},commit:{author,message:'init'}}])
    if (p===base+'/commits?sha=main&per_page=12'){
     const list=[]
     for (let n=server.head;n>=1&&list.length<12;n--) {
@@ -140,6 +141,8 @@ test('built-in login, private repository selection, offline cache and logout req
  const data=normalizeTeamPayload(host.teamPayload())
  assert.equal(data.state.cloud,true)
  assert.equal(data.rows[0].body,'select 1')
+ assert.equal(data.rows[0].createdBy,'alice')
+ assert.equal(host.teamPayload().state.viewer,'alice')
  assert.equal(log.find(([e])=>e==='teamDevice')[1].code,'ABCD-EFGH')
  assert.doesNotMatch(JSON.stringify(log),/private-device-code|test-access|test-refresh/)
  for (const file of ['settings.json','.github-session','GitHubTeams/91/snapshot.json'])
@@ -176,6 +179,7 @@ test('REST sync publishes one commit only after review, protects stale decisions
  assert.equal(res.changed,2)
  assert.equal(requests.filter(r=>r.method==='PATCH').length,1)
  assert.equal(Object.keys(server.files).length,4)
+ assert.equal(server.files['rows/b.json'].createdBy,'alice')
  const before=host.teamPayload().state.revision
  const edit={...target,head:before,files:{'lineage/a.json':{rowId:'a',upstream:['a'],downstream:['b']}}}
  server.conflict=true
@@ -203,6 +207,7 @@ test('built-in GitHub sync can roll back a pushed change with a new commit',asyn
  const pushed=await host.teamWrite(edit)
  assert.equal(pushed.ok,true,pushed.message)
  assert.equal(server.files[pathA].body,'select 2')
+ assert.equal(server.files[pathA].createdBy,'alice')
  const head=host.teamPayload().state.revision
  assert.notEqual(head,before)
  repo.permissions.push=false

@@ -118,7 +118,9 @@ function cteNames(t,l){
  }
  return ctes
 }
-export function parseTables(t){
+// Optional token ranges refer to the comment-free stream. Report each source
+// occurrence before deduplication so editors can locate repeated reads.
+export function parseTables(t,onRead){
  t=t.filter(x=>!isComment(x))
  const l=t.map(x=>x.toLowerCase()),out=[],seen=new Set(),ctes=cteNames(t,l)
  const add=(name,write)=>{
@@ -137,6 +139,7 @@ export function parseTables(t){
   // name(...) in a read position is a table function, not a dataset.
   if(!write&&!allowParen&&t[r.next]==='(')return r.next
   if(!write&&!r.name.includes('.')&&ctes.has(r.name.toLowerCase()))return r.next
+  if(!write)onRead?.(r.name,j,r.next)
   add(r.name,write)
   return r.next
  }

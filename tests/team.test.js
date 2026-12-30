@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {spawnSync} from 'node:child_process'
-import {normalizeTeamPayload,combineRows,combineRules,combineBooks,combineLineage} from '../src/teamCore.js'
+import {normalizeTeamPayload,combineRows,combineRules,combineBooks,combineLineage,creatorLabel} from '../src/teamCore.js'
 import {createTeam} from '../src/team.js'
 
 test('team payload normalizes DDL rows and keeps team identity',()=>{
@@ -322,7 +322,7 @@ test('team rows can be copied into personal snippets from the preview dialog',()
   return elements.get(selector)
  }
  const sent=[]
- const payload={configured:true,path:'/tmp/team',manifest:{teamName:'Adopt Test'},state:{},rows:[{id:'team-1',kind:'MD',name:'团队说明',body:'# 团队说明',time:1}],standards:[],books:[],bindings:{},lineage:{},problems:[]}
+ const payload={configured:true,path:'/tmp/team',manifest:{teamName:'Adopt Test'},state:{},rows:[{id:'team-1',kind:'MD',name:'团队说明',body:'# 团队说明',time:1,createdBy:'alice'}],standards:[],books:[],bindings:{},lineage:{},problems:[]}
  let local=[]
  const team=createTeam({$,send:(op,data)=>sent.push([op,data]),esc:String,toast:()=>{},icon:()=>'',localRows:()=>local,personalLineage:()=>({})})
  team.receive('teamLoaded',payload)
@@ -332,7 +332,8 @@ test('team rows can be copied into personal snippets from the preview dialog',()
  assert.equal(elements.get('#teamRowDialog').open,true)
  adopt.onclick()
  assert.equal(elements.get('#teamRowDialog').open,false)
- assert.deepEqual(sent.at(-1),['save',{row:{kind:'MD',name:'团队说明',body:'# 团队说明',raw:'# 团队说明',ddl:false,refs:[],tips:[],teamSourceId:'team-1'}}])
+ assert.deepEqual(sent.at(-1),['save',{row:{kind:'MD',name:'团队说明',body:'# 团队说明',raw:'# 团队说明',ddl:false,refs:[],tips:[],teamSourceId:'team-1',createdBy:'alice'}}])
+ assert.match(team.page(''),/@alice/)
  local=[{id:'team-1'}]
  team.click({dataset:{teamrow:'team-1'}})
  assert.equal(adopt.hidden,true)
@@ -402,7 +403,21 @@ test('team rows already imported by source id cannot be added again',()=>{
  team.click({dataset:{team:'tab',key:'browse'}})
  const html=team.page('')
  assert.ok(!html.includes('data-browsepick="t1"'))
+ assert.match(html,/class="teamDup"[^>]*>已在本地</)
+ assert.match(html,/已在本地 1/)
  assert.match(html,/data-team="adopt-selected" disabled/)
  team.click({dataset:{teamrow:'t1'}})
  assert.equal(elements.get('#teamRowAdopt').hidden,true)
+})
+
+test('team creator labels distinguish GitHub logins and expose the current viewer',()=>{
+ assert.equal(creatorLabel('alice'),'@alice')
+ assert.equal(creatorLabel('张三'),'张三')
+ assert.equal(creatorLabel(''),'')
+ const team=createTeam({$:()=>null,send:()=>{},esc:String,toast:()=>{},icon:()=>''})
+ team.receive('teamLoaded',{configured:true,path:'/tmp/team',manifest:{teamName:'Creator'},state:{viewer:'bob',author:'Bob'},rows:[],standards:[],books:[],bindings:{},lineage:{},problems:[]})
+ assert.equal(team.currentCreator(),'bob')
+ const local=createTeam({$:()=>null,send:()=>{},esc:String,toast:()=>{},icon:()=>''})
+ local.receive('teamLoaded',{configured:true,path:'/tmp/team',manifest:{teamName:'Creator'},state:{author:'张三'},rows:[],standards:[],books:[],bindings:{},lineage:{},problems:[]})
+ assert.equal(local.currentCreator(),'张三')
 })
